@@ -9,7 +9,7 @@ export const LABELS = {
     hours: "Est. hours", walk: "Walkthrough (tentative)", address: "Address", access: "Access", sentOnAccept: "Sent when you accept",
     maps: "Open in Maps", different: "Different on this job", green: "Green = paint", red: "Red = do not paint", scope: "Scope",
     included: "Included", notIncluded: "Not included", photos: "Photos", paint: "Paint", coat: "coat", coats: "coats", order: "Order",
-    notes: "Notes", beforeLeave: "Before you leave", contact: "When to contact Noah", call: "Call", text: "Text",
+    notes: "Notes", prep: "Prep and application", beforeLeave: "Before you leave", contact: "When to contact Noah", call: "Call", text: "Text",
     offer: "Job offer. Review it, then accept at the bottom.", signedBy: "Accepted and signed by", accept: "Accept this job",
     acceptLine: "I accept this job as written above", afterSignAddr: "After you sign, the address and access show on this page.",
     afterSignText: "After you sign, Noah will text you the address.", name: "Your full name", signHere: "Sign with your finger above.",
@@ -23,7 +23,7 @@ export const LABELS = {
     hours: "Horas estimadas", walk: "Revisión final (tentativa)", address: "Dirección", access: "Acceso", sentOnAccept: "Se envía cuando aceptes",
     maps: "Abrir en mapas", different: "Diferente en este trabajo", green: "Verde = pintar", red: "Rojo = no pintar", scope: "Trabajo",
     included: "Incluido", notIncluded: "No incluido", photos: "Fotos", paint: "Pintura", coat: "mano", coats: "manos", order: "Pedido",
-    notes: "Notas", beforeLeave: "Antes de irte", contact: "Cuándo contactar a Noah", call: "Llamar", text: "Mensaje",
+    notes: "Notas", prep: "Preparación y aplicación", beforeLeave: "Antes de irte", contact: "Cuándo contactar a Noah", call: "Llamar", text: "Mensaje",
     offer: "Oferta de trabajo. Revísala y acepta al final.", signedBy: "Aceptado y firmado por", accept: "Aceptar este trabajo",
     acceptLine: "Acepto este trabajo tal como está escrito arriba", afterSignAddr: "Después de firmar, la dirección y el acceso aparecen en esta página.",
     afterSignText: "Después de firmar, Noah te manda la dirección por texto.", name: "Tu nombre completo", signHere: "Firma con tu dedo arriba.",
@@ -87,7 +87,7 @@ export function buildView(job) {
     before: (job.beforeArrive || []).filter((r) => r[1]).map((r) => [r[0], r[1]]),
     accepted: !!job.accepted, acceptedBy: job.acceptedBy || "", acceptedAt: job.acceptedAt || "",
     hasAddress: !!job._hasAddress || !!String(job.address || "").trim(), address: job.accepted ? job.address || "" : "", access: job.accepted ? job.access || "" : "",
-    summary: job.summary || "", included: [...(job.included || [])], notIncluded: [...(job.notIncluded || [])],
+    summary: job.summary || "", included: [...(job.included || [])], notIncluded: [...(job.notIncluded || [])], prep: [...(job.prep || [])],
     different: (job.different || []).map((d) => ({ text: d.text || "", photos: d.photos || [] })).filter((d) => d.text || d.photos.length),
     markupKey: !!job.markupKey, photos: job.photos || [],
     paint: groups.map(({ key, surface, ...g }) => g),
@@ -104,7 +104,7 @@ export function translatable(v) {
     f(r, 0);
     f(r, 1);
   }
-  for (const a of [v.included, v.notIncluded, v.checklist, v.callNoah]) a.forEach((_, i) => f(a, i));
+  for (const a of [v.included, v.notIncluded, v.prep, v.checklist, v.callNoah]) a.forEach((_, i) => f(a, i));
   v.different.forEach((d) => f(d, "text"));
   for (const g of v.paint) {
     g.surfaces.forEach((_, i) => f(g.surfaces, i));
@@ -177,7 +177,8 @@ export function renderPage(id, v, env, lang, note) {
   if (v.summary) s += `<p class="summary">${linkify(v.summary)}</p>`;
   if (v.included.length || v.notIncluded.length)
     s += `<div class="cols">${v.included.length ? `<div><h3>${T.included}</h3>${list(v.included, "ok", "✓")}</div>` : ""}${v.notIncluded.length ? `<div><h3>${T.notIncluded}</h3>${list(v.notIncluded, "no", "✕")}</div>` : ""}</div>`;
-  if (v.photos.length) s += `<div class="thumbs">${v.photos.map(thumb).join("")}</div>`;
+  if (v.prep.length) s += `<h3>${T.prep}</h3><ul class="checks plain">${v.prep.map((x) => `<li><span class="dotm"></span><span>${linkify(x)}</span></li>`).join("")}</ul>`;
+  if (v.photos.length) s += `<div class="thumbs" style="margin-top:16px">${v.photos.map(thumb).join("")}</div>`;
   if (s) out.push(`<section class="block"><h2>${T.scope}</h2>${s}</section>`);
 
   // Paint
@@ -272,6 +273,7 @@ p{margin:0}
 .checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
 .checks li{display:flex;gap:12px;align-items:center}
 .cb{width:20px;height:20px;border:2px solid var(--line);border-radius:5px;flex:none}
+.checks.plain{gap:7px}.checks.plain li{align-items:baseline}.dotm{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none;transform:translateY(-3px)}
 .contact .ticks{margin-bottom:14px}
 .cbtns{display:flex;gap:8px;flex-wrap:wrap}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;border-radius:12px;background:var(--navy);color:#fff;border:1px solid var(--navy);text-decoration:none;font-weight:600;font-size:16px}

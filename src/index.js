@@ -7,8 +7,16 @@ import { handleApi, handleMcp } from "./agent.js";
 import { saveJob, snapshotOf, listJobIds } from "./store.js";
 import { buildView, renderPage, LABELS } from "./page.js";
 import { toSpanish } from "./translate.js";
+import { handlePaintScoutHook } from "./hooks.js";
+import { sha256 } from "./agent.js";
 
-const FEED_TOKEN = "nunh96rdl0a4i2t4cpx7ymef";
+// Old feed token. It is in the public repo, so it stops working as soon as Noah creates a new feed link in Settings.
+const LEGACY_FEED_TOKEN = "nunh96rdl0a4i2t4cpx7ymef";
+async function feedTokenOk(env, token) {
+  const h = env.JOBS ? await env.JOBS.get("feedtoken", "json") : null;
+  if (h) return (await sha256(token)) === h.hash;
+  return token === LEGACY_FEED_TOKEN;
+}
 const STATIC_JOBS = ["holden-ext-r3ta1s"];
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{2,60}$/;
@@ -44,7 +52,10 @@ export default {
       }
 
       // /feed/<secret>  -> every job in plain text, for Claude to read from anywhere
-      if (parts[0] === "feed" && parts.length === 2 && parts[1] === FEED_TOKEN && request.method === "GET") {
+      // /hooks/paintscout/<secret>  -> PaintScout webhook (no AI; builds drafts)
+      if (parts[0] === "hooks" && parts[1] === "paintscout" && parts.length === 3) return await handlePaintScoutHook(request, env, url, parts[2]);
+
+      if (parts[0] === "feed" && parts.length === 2 && request.method === "GET" && (await feedTokenOk(env, parts[1]))) {
         return await feed(env, url);
       }
 
@@ -71,6 +82,9 @@ export default {
 
       // /photos/<id>/<file>  -> a job photo
       if (parts[0] === "photos" && parts.length === 3 && ID_RE.test(parts[1]) && FILE_RE.test(parts[2])) {
+        // Photos of a draft are private until Noah sends it (admin views them with its key).
+        const owner = await getJob(env, url.origin, parts[1]);
+        if (owner?.status === "draft" && !(await adminKeyOk(request, env, url))) return notFound();
         const res = (await getPhoto(env, parts[1], parts[2])) || (await env.ASSETS.fetch(new Request(`${url.origin}/photos/${parts[1]}/${parts[2]}`)));
         if (!res.ok) return notFound();
         const out = new Response(res.body, res);
@@ -93,6 +107,8 @@ async function loadJob(env, url, id) {
   if (!ID_RE.test(id)) return null;
   const job = await getJob(env, url.origin, id);
   if (!job) return null;
+  // Drafts are not published: their link shows "not found" to everyone until Noah marks them sent.
+  if (job.status === "draft") return null;
   // Offer version: address and access never leave the server, even if typed into the file by mistake.
   if (!job.accepted) {
     job._hasAddress = !!(job.address || "").trim();
@@ -120,6 +136,7 @@ function workOrderText(job) {
   if (job.markupKey) L.push("Photo markings: green = paint, red = do not paint.");
   if ((job.included || []).length) L.push(`Included (paint these): ${job.included.join(", ")}`);
   if ((job.notIncluded || []).length) L.push(`Not included (do not paint): ${job.notIncluded.join(", ")}`);
+  if ((job.prep || []).length) L.push(`Prep and application: ${job.prep.join("; ")}`);
   for (const p of job.paint || []) L.push(`Paint for ${p.surface}: ${p.color}, ${p.detail}`);
   if ((job.photos || []).length) L.push(`Photos on the page: ${job.photos.length}`);
   if ((job.checklist || []).length) L.push(`Before you leave: ${job.checklist.join("; ")}`);
@@ -138,7 +155,7 @@ async function handleAccept(request, env, url, id) {
     if (!success) return out({ error: "Too many tries. Wait a minute." }, 429);
   }
   const prev = await getJob(env, url.origin, id);
-  if (!prev) return out({ error: "Job not found." }, 404);
+  if (!prev || prev.status === "draft") return out({ error: "Job not found." }, 404);
   if (prev.accepted) return out({ error: "This job was already accepted." }, 409);
   const job = structuredClone(prev);
   let b;
@@ -175,7 +192,7 @@ async function feed(env, url) {
   for (const id of ids) {
     const job = await getJob(env, url.origin, id);
     if (!job) continue;
-    out.push("==========", `Job ID: ${id}`, `Sub link: ${url.origin}/job/${id}`, workOrderText(job));
+    out.push("==========", `Job ID: ${id}`, job.status === "draft" ? "DRAFT: not sent to a sub yet (link does not work for subs)" : `Sub link: ${url.origin}/job/${id}`, workOrderText(job));
     const photos = [...(job.photos || []), ...(job.different || []).flatMap((d) => d.photos || [])];
     if (photos.length) out.push("Photo links:", ...photos.map((f) => `${url.origin}/photos/${id}/${f}`));
     out.push("");
@@ -294,4 +311,13 @@ function notFound() {
     `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Integrity Painting Co, LLC</title><body style="font-family:system-ui;background:#F4F1EA;color:#2A3B66;padding:40px;text-align:center"><h1 style="font-family:Georgia,serif">Integrity Painting Co, LLC</h1><p>Page not found. Call or text Noah: (864) 873-7449</p></body>`,
     { status: 404, headers: { "content-type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex" } }
   );
+}
+
+// Admin key check for photo views of drafts (header only; the dashboard fetches them with the key).
+async function adminKeyOk(request, env, url) {
+  const k = request.headers.get("x-admin-key") || "";
+  if (!env.ADMIN_KEY || !k || k.length !== env.ADMIN_KEY.length) return false;
+  let diff = 0;
+  for (let i = 0; i < k.length; i++) diff |= k.charCodeAt(i) ^ env.ADMIN_KEY.charCodeAt(i);
+  return diff === 0;
 }

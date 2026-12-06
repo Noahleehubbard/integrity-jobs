@@ -7,7 +7,10 @@ export const KEEP_VERSIONS = 50;
 export const SYSTEM_FIELDS = [
   "updatedAt", "updatedBy", "fieldUpdatedAt", "acceptedSnapshot", "changedSinceAccepted", "changedFields",
   "accepted", "acceptedBy", "acceptedAt",
+  // Draft machinery: written only through the drafts/facts/links endpoints.
+  "links", "facts", "humanSet", "psOwned", "importedFiles", "enrichment", "scopeToConfirm", "customerStatus", "paintscoutChanged", "answered",
 ];
+const CARRY = ["links", "facts", "humanSet", "psOwned", "importedFiles", "enrichment", "scopeToConfirm", "customerStatus", "paintscoutChanged", "answered"];
 const META = new Set(["updatedAt", "updatedBy", "fieldUpdatedAt", "changedSinceAccepted", "changedFields"]);
 
 // Schedule rows that count as dates, times and pay for the accepted snapshot.
@@ -71,6 +74,7 @@ export async function saveJob(env, id, job, { by, prev, action = "edit" }) {
   // Keep system-held fields the writer did not send.
   if (prev) {
     if (job.notionPageId === undefined && prev.notionPageId) job.notionPageId = prev.notionPageId;
+    for (const k of CARRY) if (job[k] === undefined && prev[k] !== undefined) job[k] = prev[k];
     if (job.accepted && !job.acceptedSnapshot && prev.acceptedSnapshot) job.acceptedSnapshot = prev.acceptedSnapshot;
   }
   if (!job.accepted) delete job.acceptedSnapshot;
