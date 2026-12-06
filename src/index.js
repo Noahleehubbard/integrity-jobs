@@ -3,6 +3,8 @@
 
 import { getJob, getPhoto, getBlob, handleAdmin } from "./admin.js";
 import { INTAKE_HTML } from "./intake.js";
+import { handleApi, handleMcp } from "./agent.js";
+import { saveJob, snapshotOf, listJobIds } from "./store.js";
 
 const FEED_TOKEN = "nunh96rdl0a4i2t4cpx7ymef";
 const STATIC_JOBS = ["holden-ext-r3ta1s"];
@@ -21,6 +23,12 @@ export default {
         const r = await handleAdmin(request, env, url);
         if (r) return r;
       }
+
+      // /api/v1/...  -> agent API (agent key)
+      if (parts[0] === "api" && parts[1] === "v1") return await handleApi(request, env, url);
+
+      // /mcp or /mcp/<agent key>  -> MCP server for Claude connectors
+      if (parts[0] === "mcp" && parts.length <= 2) return await handleMcp(request, env, url, parts[1] || "");
 
       // /new  -> job entry wizard (sending needs the admin key)
       if ((url.pathname === "/new" || url.pathname === "/new/") && request.method === "GET") {
@@ -123,9 +131,10 @@ async function handleAccept(request, env, url, id) {
     const { success } = await env.ASK_LIMIT.limit({ key: `accept:${id}` });
     if (!success) return out({ error: "Too many tries. Wait a minute." }, 429);
   }
-  const job = await getJob(env, url.origin, id);
-  if (!job) return out({ error: "Job not found." }, 404);
-  if (job.accepted) return out({ error: "This job was already accepted." }, 409);
+  const prev = await getJob(env, url.origin, id);
+  if (!prev) return out({ error: "Job not found." }, 404);
+  if (prev.accepted) return out({ error: "This job was already accepted." }, 409);
+  const job = structuredClone(prev);
   let b;
   try {
     b = await request.json();
@@ -145,22 +154,16 @@ async function handleAccept(request, env, url, id) {
   job.accepted = true;
   job.acceptedBy = name;
   job.acceptedAt = at;
-  await env.JOBS.put(`job:${id}`, JSON.stringify(job));
+  job.subName = name;
+  job.acceptedSnapshot = { at, ...snapshotOf(job) };
+  await saveJob(env, id, job, { by: `sub:${name}`, prev, action: "accept" });
   return out({ ok: true });
 }
 
 // ---------- feed ----------
 
 async function feed(env, url) {
-  const ids = new Set(STATIC_JOBS);
-  if (env.JOBS) {
-    let cursor;
-    do {
-      const r = await env.JOBS.list({ prefix: "job:", cursor });
-      r.keys.forEach((k) => ids.add(k.name.slice(4)));
-      cursor = r.list_complete ? null : r.cursor;
-    } while (cursor);
-  }
+  const ids = env.JOBS ? await listJobIds(env, STATIC_JOBS) : STATIC_JOBS;
   const out = ["INTEGRITY PAINTING CO, LLC: ALL SUB WORK ORDERS", `Updated: ${new Date().toISOString()}`, ""];
   for (const id of ids) {
     const job = await getJob(env, url.origin, id);

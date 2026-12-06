@@ -15,3 +15,9 @@ Each job = one JSON file + one photo folder. Link: https://<your-worker-address>
 
 ## Remove a job
 Delete its JSON file (and photo folder). The link stops working after the redeploy.
+
+## Agent API and Claude connector
+- Agent keys: make and revoke them on /jobs (Agent keys). A key is shown once; only its SHA-256 hash is stored.
+- REST: `/api/v1` with `Authorization: Bearer <key>`. `GET /api/v1` lists endpoints and fields.
+- MCP (Claude connector): `/mcp/<key>`, or `/mcp` with the Bearer header.
+- Every write sets updatedAt, updatedBy, fieldUpdatedAt and status, saves the previous version (last 50, History on /jobs), and logs the change.
