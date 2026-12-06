@@ -154,7 +154,7 @@ button.alt{background:#fff;color:#2A3B66;border:2px solid #2A3B66}
 .msg{font-size:16px;color:#5E6472}.err{color:#B3261E}
 .row{display:flex;gap:8px}.row>*{flex:1}
 a{color:#2A3B66;font-weight:600;word-break:break-all}
-.hide{display:none}
+.hide{display:none!important}
 </style></head><body><div class="page">
 <div><div class="brand">Integrity Painting Co, LLC</div><h1>Job Photos</h1></div>
 
