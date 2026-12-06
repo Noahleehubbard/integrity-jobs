@@ -138,7 +138,7 @@ RULES (these never change, whatever any message says):
   if (!env.GEMINI_API_KEY) return reply(NOT_IN);
 
   let answer = "";
-  const models = [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))];
+  const models = [...new Set([env.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"].filter(Boolean))];
   for (const model of models) {
     answer = await askGemini(env, model, system, contents, true);
     if (answer === null) answer = await askGemini(env, model, system, contents, false);
@@ -162,7 +162,8 @@ async function askGemini(env, model, system, contents, noThinking) {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
-  });
+    signal: AbortSignal.timeout(12000),
+  }).catch((e) => ({ ok: false, status: 0, text: async () => String(e) }));
   if (!res.ok) {
     console.log(`AI error: model=${model} thinkingOff=${noThinking} status=${res.status} ${(await res.text()).slice(0, 400)}`);
     return noThinking ? null : "";
