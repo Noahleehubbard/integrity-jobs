@@ -4,6 +4,9 @@
 import { getJob, getPhoto, getBlob, handleAdmin } from "./admin.js";
 import { INTAKE_HTML } from "./intake.js";
 
+const FEED_TOKEN = "nunh96rdl0a4i2t4cpx7ymef";
+const STATIC_JOBS = ["holden-ext-r3ta1s"];
+
 const ID_RE = /^[a-z0-9][a-z0-9-]{2,60}$/;
 const FILE_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
@@ -28,6 +31,11 @@ export default {
       if (parts[0] === "blob" && parts.length === 2) {
         const b = await getBlob(env, parts[1]);
         if (b) return b;
+      }
+
+      // /feed/<secret>  -> every job in plain text, for Claude to read from anywhere
+      if (parts[0] === "feed" && parts.length === 2 && parts[1] === FEED_TOKEN && request.method === "GET") {
+        return await feed(env, url);
       }
 
       // /job/<id>  -> the page
@@ -98,6 +106,32 @@ function workOrderText(job) {
   if ((job.callNoah || []).length) L.push(`Stop and call Noah if: ${job.callNoah.join("; ")}`);
   if (job.notes) L.push(`Notes: ${job.notes}`);
   return L.join("\n");
+}
+
+// ---------- feed ----------
+
+async function feed(env, url) {
+  const ids = new Set(STATIC_JOBS);
+  if (env.JOBS) {
+    let cursor;
+    do {
+      const r = await env.JOBS.list({ prefix: "job:", cursor });
+      r.keys.forEach((k) => ids.add(k.name.slice(4)));
+      cursor = r.list_complete ? null : r.cursor;
+    } while (cursor);
+  }
+  const out = ["INTEGRITY PAINTING CO, LLC: ALL SUB WORK ORDERS", `Updated: ${new Date().toISOString()}`, ""];
+  for (const id of ids) {
+    const job = await getJob(env, url.origin, id);
+    if (!job) continue;
+    out.push("==========", `Job ID: ${id}`, `Sub link: ${url.origin}/job/${id}`, workOrderText(job));
+    const photos = [...(job.photos || []), ...(job.different || []).flatMap((d) => d.photos || [])];
+    if (photos.length) out.push("Photo links:", ...photos.map((f) => `${url.origin}/photos/${id}/${f}`));
+    out.push("");
+  }
+  return new Response(`<!doctype html><meta name="robots" content="noindex"><pre style="white-space:pre-wrap;font:16px/1.5 system-ui;padding:16px">${esc(out.join("\n"))}</pre>`, {
+    headers: { "content-type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex", "Cache-Control": "no-store" },
+  });
 }
 
 // ---------- questions ----------
