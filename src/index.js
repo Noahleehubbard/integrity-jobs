@@ -17,7 +17,7 @@ export default {
 
     try {
       // /admin  -> Noah's photo and job page
-      if (url.pathname.startsWith("/admin")) {
+      if (url.pathname.startsWith("/admin") || url.pathname === "/jobs" || url.pathname === "/jobs/") {
         const r = await handleAdmin(request, env, url);
         if (r) return r;
       }

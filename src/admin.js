@@ -85,7 +85,7 @@ const json = (o, status = 200) =>
 
 export async function handleAdmin(request, env, url) {
   const path = url.pathname;
-  if (path === "/admin" || path === "/admin/") {
+  if (path === "/admin" || path === "/admin/" || path === "/jobs" || path === "/jobs/") {
     return new Response(ADMIN_HTML, {
       headers: { "content-type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex", "Cache-Control": "no-store" },
     });
@@ -128,6 +128,36 @@ export async function handleAdmin(request, env, url) {
     const jid = await env.JOBS.get("latest");
     if (!jid) return json({ error: "No jobs sent yet." }, 404);
     return json({ id: jid, link: `${url.origin}/job/${jid}`, job: await env.JOBS.get(`job:${jid}`, "json"), intake: await env.JOBS.get(`intake:${jid}`, "json") });
+  }
+
+  // All jobs for the list
+  if (action === "list" && request.method === "GET") {
+    const ids = new Set(["holden-ext-r3ta1s"]);
+    let cursor;
+    do {
+      const r = await env.JOBS.list({ prefix: "job:", cursor });
+      r.keys.forEach((k) => ids.add(k.name.slice(4)));
+      cursor = r.list_complete ? null : r.cursor;
+    } while (cursor);
+    const jobs = [];
+    for (const jid of ids) {
+      const j = await getJob(env, url.origin, jid);
+      if (!j) continue;
+      const get = (k) => (j.schedule || []).find((r) => r[0] === k)?.[1] || "";
+      jobs.push({
+        id: jid, title: j.title || jid, accepted: !!j.accepted, start: get("Start"), end: get("End"), pay: get("Your pay"),
+        photos: (j.photos || []).length + (j.different || []).reduce((n, d) => n + (d.photos || []).length, 0),
+        link: `${url.origin}/job/${jid}`,
+      });
+    }
+    return json({ jobs });
+  }
+
+  // Delete a job (Noah only, from the list)
+  if (action === "delete" && request.method === "POST") {
+    await env.JOBS.delete(`job:${id}`);
+    await env.JOBS.delete(`intake:${id}`);
+    return json({ ok: true });
   }
 
   // Load a job
@@ -214,7 +244,7 @@ const ADMIN_HTML = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Job Photos · Integrity Painting Co, LLC</title>
+<title>Work Orders · Integrity Painting Co, LLC</title>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;border-radius:0}
@@ -239,31 +269,35 @@ button.alt{background:#fff;color:#2A3B66;border:2px solid #2A3B66}
 .row{display:flex;gap:8px}.row>*{flex:1}
 a{color:#2A3B66;font-weight:600;word-break:break-all}
 .hide{display:none!important}
+.list{display:flex;flex-direction:column;gap:10px}
+.jc{background:#fff;border:1px solid #DDD7CB;border-left:4px solid #2A3B66;padding:12px;display:flex;flex-direction:column;gap:6px}
+.jc.off{border-left-color:#C9A24E}
+.jt{font-size:18px;font-weight:600}.jm{font-size:15px;color:#5E6472}
+.tag{display:inline-block;font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;padding:2px 6px;background:#E6E9F1;color:#2A3B66;margin-left:6px}
+.tag.off{background:#F5EBD3;color:#8A6A22}
+.jb{display:flex;gap:6px;flex-wrap:wrap}.jb button,.jb a{font-size:15px;padding:7px 10px;border:2px solid #2A3B66;background:#fff;color:#2A3B66;font-weight:600;text-decoration:none}
+.jb .del{border-color:#B3261E;color:#B3261E;margin-left:auto}
 </style></head><body><div class="page">
-<div><div class="brand">Integrity Painting Co, LLC</div><h1>Job Photos</h1></div>
+<div><div class="brand">Integrity Painting Co, LLC</div><h1>Work Orders</h1></div>
 
-<div class="card"><h2>1 · Admin key</h2><div class="in">
+<div class="card"><h2>Admin key</h2><div class="in">
 <input id="key" type="password" placeholder="Admin key" autocomplete="current-password">
 <div class="msg">Saved on this device after the first time.</div>
 </div></div>
 
-<div class="card"><h2>2 · Job</h2><div class="in">
-<input id="job" placeholder="Job link or ID, e.g. holden-ext-r3ta1s">
-<div class="row"><button id="load">Open job</button><button class="alt" id="newBtn">New job</button></div>
+<div class="card"><h2>Work orders</h2><div class="in">
+<a href="/new" style="display:block;text-align:center;background:#2A3B66;color:#fff;padding:12px;font-size:17px;text-decoration:none">+ New work order</a>
+<div id="list" class="list"></div>
 <div id="jobMsg" class="msg"></div>
-<div id="newBox" class="hide" style="display:flex;flex-direction:column;gap:10px">
-<input id="newName" placeholder="Short name, e.g. smith-int">
-<textarea id="newJson" placeholder="Paste the job JSON Claude gave you"></textarea>
-<button id="saveNew">Create job</button>
-</div>
+<input id="job" type="hidden">
 </div></div>
 
 <div id="photosArea" class="hide">
-<div class="card"><h2>3 · Different on this job photos</h2><div class="in">
+<div class="card"><h2 id="phTitle">Different on this job photos</h2><div class="in">
 <div class="drop" data-slot="diff">Drop marked-up photos here, or tap to choose</div>
 <div class="grid" id="gDiff"></div>
 </div></div>
-<div class="card" style="margin-top:16px"><h2>4 · Job photos</h2><div class="in">
+<div class="card" style="margin-top:16px"><h2>Job photos</h2><div class="in">
 <div class="drop" data-slot="photos">Drop job photos here, or tap to choose</div>
 <div class="grid" id="gPhotos"></div>
 </div></div>
@@ -295,16 +329,24 @@ function render(){
 }
 async function load(){
   jobId=idFrom($('job').value);if(!jobId)return;
-  try{job=(await api('job',{job:jobId})).job;$('jobMsg').textContent=job.title||jobId;removed=[];render();status('')}
+  try{job=(await api('job',{job:jobId})).job;$('phTitle').textContent='Different on this job photos · '+(job.title||jobId);removed=[];render();status('')}
   catch(e){$('jobMsg').textContent=e.message;$('photosArea').classList.add('hide')}
 }
-$('load').onclick=load;$('job').onkeydown=e=>{if(e.key==='Enter')load()};
-$('newBtn').onclick=()=>$('newBox').classList.toggle('hide');
-$('saveNew').onclick=async()=>{
-  let body;try{body=JSON.parse($('newJson').value)}catch(e){status('That JSON is not valid. Copy the whole block.',true);return}
-  try{const r=await api('save',{name:$('newName').value||'job'},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-    $('job').value=r.id;$('newBox').classList.add('hide');await load();status('Job created. Add photos below.')}catch(e){status(e.message,true)}
-};
+const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+async function list(){
+  if(!keyEl.value){$('list').innerHTML='<div class="msg">Enter your admin key above.</div>';return}
+  try{const {jobs}=await api('list',{});
+    $('list').innerHTML=jobs.length?jobs.map(j=>'<div class="jc'+(j.accepted?'':' off')+'"><div class="jt">'+esc(j.title)+'<span class="tag'+(j.accepted?'':' off')+'">'+(j.accepted?'Accepted':'Offer')+'</span></div><div class="jm">'+esc([j.start&&j.end?j.start+' to '+j.end:j.start,j.pay,j.photos+' photo'+(j.photos===1?'':'s')].filter(Boolean).join(' · '))+'</div><div class="jb"><a href="'+esc(j.link)+'" target="_blank" rel="noopener">Open</a><button data-copy="'+esc(j.link)+'">Copy link</button><button data-photos="'+esc(j.id)+'">Photos</button><button class="del" data-del="'+esc(j.id)+'" data-t="'+esc(j.title)+'">Delete</button></div></div>').join(''):'<div class="msg">No work orders yet.</div>';
+    status('')}catch(e){$('list').innerHTML='<div class="msg err">'+esc(e.message)+'</div>'}
+}
+keyEl.addEventListener('change',list);
+$('list').addEventListener('click',async e=>{
+  const c=e.target.closest('[data-copy]'),p=e.target.closest('[data-photos]'),d=e.target.closest('[data-del]');
+  if(c){navigator.clipboard&&navigator.clipboard.writeText(c.dataset.copy);c.textContent='Copied';setTimeout(()=>c.textContent='Copy link',1500)}
+  if(p){$('job').value=p.dataset.photos;await load();$('photosArea').scrollIntoView({behavior:'smooth'})}
+  if(d){if(d.dataset.sure){await api('delete',{job:d.dataset.del},{method:'POST'});if(jobId===d.dataset.del)$('photosArea').classList.add('hide');list()}else{d.dataset.sure=1;d.textContent='Tap again to delete';setTimeout(()=>{delete d.dataset.sure;d.textContent='Delete'},3000)}}
+});
+list();
 async function shrink(file){
   try{const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});const s=Math.min(1,1600/Math.max(bmp.width,bmp.height));
     const c=document.createElement('canvas');c.width=Math.round(bmp.width*s);c.height=Math.round(bmp.height*s);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
