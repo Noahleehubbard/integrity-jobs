@@ -87,7 +87,7 @@ const SHAPES = {
   checklist: strArr,
   callNoah: strArr,
   different: (v) => Array.isArray(v) && v.every((d) => d && typeof d === "object" && typeof (d.text ?? "") === "string" && strArr(d.photos ?? [])),
-  paint: (v) => Array.isArray(v) && v.every((p) => p && typeof p === "object" && ["surface", "swatch", "color", "detail"].every((k) => p[k] === undefined || typeof p[k] === "string")),
+  paint: (v) => Array.isArray(v) && v.every((p) => p && typeof p === "object" && ["surface", "swatch", "color", "detail", "product", "sheen", "coats", "orderNumber", "notes"].every((k) => p[k] === undefined || typeof p[k] === "string")),
   status: (v) => typeof v === "string",
   subName: (v) => typeof v === "string",
   notionPageId: (v) => typeof v === "string",
@@ -297,7 +297,7 @@ const API_HELP = {
     beforeArrive: "[[label, value]] e.g. Location, Paint pickup",
     address: "string, hidden from sub until signed", access: "string, hidden from sub until signed",
     summary: "string", different: "[{text, photos[]}] job nuances", markupKey: "boolean, shows green/red photo key",
-    included: "string[]", notIncluded: "string[]", paint: "[{surface, swatch '#hex', color, detail}]",
+    included: "string[]", notIncluded: "string[]", paint: "[{surface, swatch '#hex', color, product, sheen, coats, orderNumber, notes}] (detail = older free-text form)",
     photos: "string[] file names (use the photos endpoint to add)", checklist: "string[]", callNoah: "string[]", notes: "string",
     status: "offer | accepted | any custom word (offer/accepted are set automatically)", subName: "string", notionPageId: "string",
     custom: "Any other camelCase field is stored and never shown to subs.",
@@ -356,7 +356,7 @@ export async function handleApi(request, env, url) {
 
 // ---------- MCP (streamable HTTP, stateless, JSON responses) ----------
 
-const FIELD_DOC = `Job fields: title (string), schedule [[label,value]] with labels Start, End, Days, Arrive, Out by, Walkthrough (tentative), Est. hours, Your pay, Paid; beforeArrive [[label,value]]; address and access (hidden from the sub until signed); summary; different [{text, photos[]}]; markupKey (bool); included[]; notIncluded[]; paint [{surface, swatch "#hex", color, detail}]; checklist[]; callNoah[]; notes; status; subName; notionPageId. Any other camelCase field is a private custom field subs never see. Never put customer price, phone or email in sub-visible fields. No em dashes.`;
+const FIELD_DOC = `Job fields: title (string), schedule [[label,value]] with labels Start, End, Days, Arrive, Out by, Walkthrough (tentative), Est. hours, Your pay, Paid (shown to subs as Payment terms); beforeArrive [[label,value]]; address and access (hidden from the sub until signed); summary; different [{text, photos[]}]; markupKey (bool); included[]; notIncluded[]; paint [{surface, swatch "#hex", color, product, sheen, coats, orderNumber, notes}]; checklist[]; callNoah[]; notes; status; subName; notionPageId. Any other camelCase field is a private custom field subs never see. Never put customer price, phone or email in sub-visible fields. No em dashes.`;
 
 const TOOLS = [
   {

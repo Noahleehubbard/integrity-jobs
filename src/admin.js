@@ -52,7 +52,13 @@ function fromIntake(j, photos) {
     .map((p) => {
       const coats = clean(p.coats);
       const detail = [clean(p.product), cap(p.sheen), coats ? `${coats} coat${coats === "1" ? "" : "s"}` : ""].filter(Boolean).join(" · ");
-      return { surface: cap(p.surface), color: clean(p.color), detail: detail + (clean(p.notes) ? `. ${clean(p.notes)}` : "") };
+      const out = { surface: cap(p.surface), color: clean(p.color), detail: detail + (clean(p.notes) ? `. ${clean(p.notes)}` : "") };
+      if (clean(p.product)) out.product = clean(p.product);
+      if (clean(p.sheen)) out.sheen = cap(p.sheen);
+      if (coats) out.coats = coats;
+      if (clean(p.notes)) out.notes = clean(p.notes);
+      if (clean(p.order || p.orderNumber)) out.orderNumber = clean(p.order || p.orderNumber);
+      return out;
     });
   return {
     accepted: j.accepted === true || /^y/i.test(String(j.accepted || "")),
