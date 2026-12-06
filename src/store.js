@@ -92,7 +92,9 @@ export async function saveJob(env, id, job, { by, prev, action = "edit" }) {
   job.updatedAt = now;
   job.updatedBy = by;
   job.fieldUpdatedAt = fu;
-  if (!job.status || job.status === "offer" || job.status === "accepted") job.status = job.accepted ? "accepted" : "offer";
+  // Status: draft (not sent yet), offer (sent, waiting on sub), accepted (signed), completed, or a custom word.
+  if (job.accepted && (!job.status || job.status === "offer" || job.status === "draft")) job.status = "accepted";
+  else if (!job.accepted && (!job.status || job.status === "accepted")) job.status = "offer";
   job.subName = job.subName || job.acceptedBy || "";
   if (job.notionPageId) job.notionPageId = normNotion(job.notionPageId) || String(job.notionPageId);
 
