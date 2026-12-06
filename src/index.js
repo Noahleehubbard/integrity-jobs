@@ -45,6 +45,11 @@ export default {
         return html(renderPage(parts[1], job, env));
       }
 
+      // /job/<id>/accept  -> sub signs and accepts
+      if (parts[0] === "job" && parts.length === 3 && parts[2] === "accept" && request.method === "POST") {
+        return await handleAccept(request, env, url, parts[1]);
+      }
+
       // /job/<id>/ask  -> a question
       if (parts[0] === "job" && parts.length === 3 && parts[2] === "ask" && request.method === "POST") {
         return await handleAsk(request, env, url, parts[1]);
@@ -76,6 +81,7 @@ async function loadJob(env, url, id) {
   if (!job) return null;
   // Offer version: address and access never leave the server, even if typed into the file by mistake.
   if (!job.accepted) {
+    job._hasAddress = !!(job.address || "").trim();
     job.address = "";
     job.access = "";
   }
@@ -106,6 +112,41 @@ function workOrderText(job) {
   if ((job.callNoah || []).length) L.push(`Stop and call Noah if: ${job.callNoah.join("; ")}`);
   if (job.notes) L.push(`Notes: ${job.notes}`);
   return L.join("\n");
+}
+
+// ---------- accept and sign ----------
+
+async function handleAccept(request, env, url, id) {
+  const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "Cache-Control": "no-store" } });
+  if (!env.JOBS) return out({ error: "Not available. Call or text Noah: " + env.NOAH_PHONE }, 500);
+  if (env.ASK_LIMIT) {
+    const { success } = await env.ASK_LIMIT.limit({ key: `accept:${id}` });
+    if (!success) return out({ error: "Too many tries. Wait a minute." }, 429);
+  }
+  const job = await getJob(env, url.origin, id);
+  if (!job) return out({ error: "Job not found." }, 404);
+  if (job.accepted) return out({ error: "This job was already accepted." }, 409);
+  let b;
+  try {
+    b = await request.json();
+  } catch {
+    return out({ error: "Bad request." }, 400);
+  }
+  const name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  const sig = String(b.signature || "");
+  if (name.length < 3 || !/[a-zA-Z]/.test(name)) return out({ error: "Type your full name." }, 400);
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig) || sig.length < 1500 || sig.length > 300000) return out({ error: "Sign in the box first." }, 400);
+  const at = new Date().toISOString();
+  const pay = (job.schedule || []).find((r) => r[0] === "Your pay")?.[1] || "";
+  await env.JOBS.put(`accept:${id}`, JSON.stringify({
+    name, signature: sig, at, ip: request.headers.get("cf-connecting-ip") || "", ua: (request.headers.get("user-agent") || "").slice(0, 200),
+    agreed: `Accepted ${job.title}${pay ? ` for ${pay}` : ""} as written.`,
+  }));
+  job.accepted = true;
+  job.acceptedBy = name;
+  job.acceptedAt = at;
+  await env.JOBS.put(`job:${id}`, JSON.stringify(job));
+  return out({ ok: true });
 }
 
 // ---------- feed ----------
@@ -356,11 +397,25 @@ button:disabled{opacity:.5}
 .msg{padding:10px 12px;font-size:17px;line-height:1.4;white-space:pre-wrap}
 .msg.q{background:#E6E9F1;align-self:flex-end;max-width:88%}.msg.a{background:#fff;border-left:4px solid var(--gold);max-width:95%}
 .hint{font-size:15px;color:var(--mut)}
+.signed{margin:0 18px;padding:10px 14px;background:#EDF5EC;border:2px solid var(--green);color:var(--green);font-weight:600;font-size:17px}
+.acc{border-top:4px solid var(--gold)}
+.acc .body{gap:14px}
+.agree{font-size:18px;line-height:1.4}
+.acc input{width:100%;font:inherit;font-size:18px;padding:12px;border:2px solid var(--n);background:#fff;color:#1A2547}
+.sigwrap{position:relative;border:2px solid var(--n);background:#fff}
+#sig{display:block;width:100%;height:160px;touch-action:none;cursor:crosshair}
+.sigline{position:absolute;left:14px;right:14px;bottom:34px;border-bottom:1px solid #C9C3B5;pointer-events:none}
+.sigx{position:absolute;left:14px;bottom:38px;color:#9A9384;font-size:20px;pointer-events:none}
+.clear{position:absolute;top:6px;right:6px;font-size:14px;padding:5px 9px;background:#fff;color:var(--n);border:1px solid var(--n)}
+.accbtn{background:var(--green);font-size:19px;padding:14px}
+.accerr{color:var(--red);font-size:16px}
 </style></head>
 <body><div class="page">
 <header><span class="brand">Integrity Painting Co, LLC</span><h1>Work Order</h1><span class="sub">${esc(job.title)}</span></header>
+${job.accepted && job.acceptedBy ? `<div class="signed">✓ Accepted and signed by ${esc(job.acceptedBy)}${job.acceptedAt ? " · " + esc(new Date(job.acceptedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" })) : ""}</div>` : ""}
 <div class="strip">${strip}</div>
 ${sections.join("\n")}
+${!job.accepted ? acceptSection(job, env) : ""}
 </div>
 <div class="ask"><div class="askcard">
 <div class="askhead"><h2>Ask About This Job</h2><small>English o español</small></div>
@@ -376,6 +431,38 @@ catch(e){w.textContent='No connection. Call or text Noah: ${env.NOAH_PHONE}'}btn
 btn.onclick=send;q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&window.innerWidth>760){e.preventDefault();send()}});})();
 </script>
 </body></html>`;
+}
+
+function acceptSection(job, env) {
+  const get = (k) => (job.schedule || []).find((r) => r[0] === k)?.[1] || "";
+  const dates = [get("Start"), get("End")].filter(Boolean).join(" to ");
+  const line = [job.title, dates, get("Your pay") ? "for " + get("Your pay") : ""].filter(Boolean).join(", ");
+  return `<section class="acc"><div class="bar"><span class="num">✓</span><h2>Accept This Job</h2></div><div class="body">
+<div class="agree">I accept this job as written above: ${esc(line)}.</div>
+<div class="hint">${job._hasAddress ? "After you sign, the address and access show on this page." : "After you sign, Noah will text you the address."}</div>
+<input id="accName" placeholder="Your full name" autocomplete="name">
+<div class="sigwrap"><canvas id="sig"></canvas><div class="sigline"></div><div class="sigx">✕</div><button type="button" class="clear" id="sigClear">Clear</button></div>
+<div class="hint">Sign with your finger above.</div>
+<button id="accBtn" class="accbtn">Accept and sign</button>
+<div id="accErr" class="accerr"></div>
+</div></section>
+<script>
+(()=>{const c=document.getElementById('sig'),x=c.getContext('2d');let drawing=false,ink=0,last=null;
+function size(){const r=c.getBoundingClientRect(),d=window.devicePixelRatio||1;c.width=r.width*d;c.height=r.height*d;x.setTransform(d,0,0,d,0,0);x.lineWidth=2.5;x.lineCap='round';x.lineJoin='round';x.strokeStyle='#1A2547';ink=0}
+size();window.addEventListener('resize',()=>{if(!ink)size()});
+const pt=e=>{const r=c.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+c.addEventListener('pointerdown',e=>{drawing=true;last=pt(e);c.setPointerCapture(e.pointerId)});
+c.addEventListener('pointermove',e=>{if(!drawing)return;const p=pt(e);x.beginPath();x.moveTo(last.x,last.y);x.lineTo(p.x,p.y);x.stroke();ink+=Math.hypot(p.x-last.x,p.y-last.y);last=p});
+['pointerup','pointercancel','pointerleave'].forEach(v=>c.addEventListener(v,()=>drawing=false));
+document.getElementById('sigClear').onclick=()=>{x.clearRect(0,0,c.width,c.height);ink=0};
+const btn=document.getElementById('accBtn'),err=document.getElementById('accErr');
+btn.onclick=async()=>{const name=document.getElementById('accName').value.trim();err.textContent='';
+if(name.length<3){err.textContent='Type your full name.';return}if(ink<40){err.textContent='Sign in the box first.';return}
+btn.disabled=true;btn.textContent='Sending...';
+try{const r=await fetch(location.pathname.replace(/\\/$/,'')+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name,signature:c.toDataURL('image/png')})});const j=await r.json();
+if(r.ok){location.reload();return}err.textContent=j.error||'Could not send. Call or text Noah: ${env.NOAH_PHONE}'}
+catch(e){err.textContent='No connection. Try again.'}btn.disabled=false;btn.textContent='Accept and sign'};})();
+</script>`;
 }
 
 function html(s) {

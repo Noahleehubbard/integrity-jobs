@@ -53,7 +53,7 @@ function fromIntake(j, photos) {
       return { surface: cap(p.surface), color: clean(p.color), detail: detail + (clean(p.notes) ? `. ${clean(p.notes)}` : "") };
     });
   return {
-    accepted: !!j.accepted && j.accepted !== "no",
+    accepted: j.accepted === true || /^y/i.test(String(j.accepted || "")),
     title: `${type} Repaint · ${cap(j.name)}`,
     schedule,
     beforeArrive: [pair("Location", j.city), pair("Paint pickup", j.pickup)].filter(Boolean),
@@ -147,7 +147,8 @@ export async function handleAdmin(request, env, url) {
       jobs.push({
         id: jid, title: j.title || jid, accepted: !!j.accepted, start: get("Start"), end: get("End"), pay: get("Your pay"),
         photos: (j.photos || []).length + (j.different || []).reduce((n, d) => n + (d.photos || []).length, 0),
-        link: `${url.origin}/job/${jid}`,
+        link: `${url.origin}/job/${jid}`, acceptedBy: j.acceptedBy || "", acceptedAt: j.acceptedAt || "",
+        hasAddress: !!(j.address || "").trim(),
       });
     }
     return json({ jobs });
@@ -158,6 +159,23 @@ export async function handleAdmin(request, env, url) {
     await env.JOBS.delete(`job:${id}`);
     await env.JOBS.delete(`intake:${id}`);
     return json({ ok: true });
+  }
+
+  // Set address and access. Body: { address, access }
+  if (action === "details" && request.method === "POST") {
+    const job = await getJob(env, url.origin, id);
+    if (!job) return json({ error: "Job not found." }, 404);
+    const b = await request.json().catch(() => ({}));
+    job.address = String(b.address || "").trim();
+    job.access = String(b.access || "").trim();
+    await env.JOBS.put(`job:${id}`, JSON.stringify(job));
+    return json({ job });
+  }
+
+  // Signature for an accepted job
+  if (action === "signature" && request.method === "GET") {
+    const a = await env.JOBS.get(`accept:${id}`, "json");
+    return a ? json(a) : json({ error: "Not signed yet." }, 404);
   }
 
   // Load a job
@@ -293,6 +311,11 @@ a{color:#2A3B66;font-weight:600;word-break:break-all}
 </div></div>
 
 <div id="photosArea" class="hide">
+<div class="card" style="margin-bottom:16px"><h2>Address and access</h2><div class="in">
+<input id="addr" placeholder="Street address (hidden until the sub signs)">
+<input id="acc" placeholder="How they get in (hidden until the sub signs)">
+<button id="saveAddr">Save</button>
+</div></div>
 <div class="card"><h2 id="phTitle">Different on this job photos</h2><div class="in">
 <div class="drop" data-slot="diff">Drop marked-up photos here, or tap to choose</div>
 <div class="grid" id="gDiff"></div>
@@ -329,23 +352,25 @@ function render(){
 }
 async function load(){
   jobId=idFrom($('job').value);if(!jobId)return;
-  try{job=(await api('job',{job:jobId})).job;$('phTitle').textContent='Different on this job photos · '+(job.title||jobId);removed=[];render();status('')}
+  try{job=(await api('job',{job:jobId})).job;$('addr').value=job.address||'';$('acc').value=job.access||'';$('phTitle').textContent='Different on this job photos · '+(job.title||jobId);removed=[];render();status('')}
   catch(e){$('jobMsg').textContent=e.message;$('photosArea').classList.add('hide')}
 }
 const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 async function list(){
   if(!keyEl.value){$('list').innerHTML='<div class="msg">Enter your admin key above.</div>';return}
   try{const {jobs}=await api('list',{});
-    $('list').innerHTML=jobs.length?jobs.map(j=>'<div class="jc'+(j.accepted?'':' off')+'"><div class="jt">'+esc(j.title)+'<span class="tag'+(j.accepted?'':' off')+'">'+(j.accepted?'Accepted':'Offer')+'</span></div><div class="jm">'+esc([j.start&&j.end?j.start+' to '+j.end:j.start,j.pay,j.photos+' photo'+(j.photos===1?'':'s')].filter(Boolean).join(' · '))+'</div><div class="jb"><a href="'+esc(j.link)+'" target="_blank" rel="noopener">Open</a><button data-copy="'+esc(j.link)+'">Copy link</button><button data-photos="'+esc(j.id)+'">Photos</button><button class="del" data-del="'+esc(j.id)+'" data-t="'+esc(j.title)+'">Delete</button></div></div>').join(''):'<div class="msg">No work orders yet.</div>';
+    $('list').innerHTML=jobs.length?jobs.map(j=>'<div class="jc'+(j.accepted?'':' off')+'"><div class="jt">'+esc(j.title)+'<span class="tag'+(j.accepted?'':' off')+'">'+(j.accepted?'Accepted':'Offer')+'</span></div>'+(j.acceptedBy?'<div class="jm" style="color:#2E7D32;font-weight:600">Signed by '+esc(j.acceptedBy)+' · '+esc(new Date(j.acceptedAt).toLocaleString())+' <a href="#" data-sig="'+esc(j.id)+'">View signature</a></div>':'')+(!j.hasAddress?'<div class="jm" style="color:#B3261E">No address yet. Add it under Photos.</div>':'')+'<div class="jm">'+esc([j.start&&j.end?j.start+' to '+j.end:j.start,j.pay,j.photos+' photo'+(j.photos===1?'':'s')].filter(Boolean).join(' · '))+'</div><div class="jb"><a href="'+esc(j.link)+'" target="_blank" rel="noopener">Open</a><button data-copy="'+esc(j.link)+'">Copy link</button><button data-photos="'+esc(j.id)+'">Photos</button><button class="del" data-del="'+esc(j.id)+'" data-t="'+esc(j.title)+'">Delete</button></div></div>').join(''):'<div class="msg">No work orders yet.</div>';
     status('')}catch(e){$('list').innerHTML='<div class="msg err">'+esc(e.message)+'</div>'}
 }
 keyEl.addEventListener('change',list);
 $('list').addEventListener('click',async e=>{
+  const g=e.target.closest('[data-sig]');if(g){e.preventDefault();try{const a=await api('signature',{job:g.dataset.sig});const w=document.createElement('div');w.innerHTML='<div style="background:#fff;border:1px solid #DDD7CB;padding:10px;margin-top:6px"><div class="jm">'+esc(a.agreed)+'</div><img src="'+a.signature+'" style="width:100%;max-width:400px;display:block"><div class="jm">'+esc(a.name)+' · '+esc(new Date(a.at).toLocaleString())+'</div></div>';g.closest('.jc').append(w)}catch(err){status(err.message,true)}return}
   const c=e.target.closest('[data-copy]'),p=e.target.closest('[data-photos]'),d=e.target.closest('[data-del]');
   if(c){navigator.clipboard&&navigator.clipboard.writeText(c.dataset.copy);c.textContent='Copied';setTimeout(()=>c.textContent='Copy link',1500)}
   if(p){$('job').value=p.dataset.photos;await load();$('photosArea').scrollIntoView({behavior:'smooth'})}
   if(d){if(d.dataset.sure){await api('delete',{job:d.dataset.del},{method:'POST'});if(jobId===d.dataset.del)$('photosArea').classList.add('hide');list()}else{d.dataset.sure=1;d.textContent='Tap again to delete';setTimeout(()=>{delete d.dataset.sure;d.textContent='Delete'},3000)}}
 });
+$('saveAddr').onclick=async()=>{try{job=(await api('details',{job:jobId},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({address:$('addr').value,access:$('acc').value})})).job;status('Address saved.');list()}catch(e){status(e.message,true)}};
 list();
 async function shrink(file){
   try{const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});const s=Math.min(1,1600/Math.max(bmp.width,bmp.height));
