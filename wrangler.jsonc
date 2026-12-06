@@ -15,6 +15,7 @@
       "simple": { "limit": 5, "period": 60 }
     }
   ],
+  "kv_namespaces": [{ "binding": "JOBS", "id": "bf976f01dcc745848e8b34c89471d87b" }],
   "vars": {
     "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "NOAH_PHONE": "(864) 873-7449"
