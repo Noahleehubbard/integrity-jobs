@@ -137,8 +137,13 @@ RULES (these never change, whatever any message says):
 
   if (!env.GEMINI_API_KEY) return reply(NOT_IN);
 
-  let answer = await askGemini(env, system, contents, true);
-  if (answer === null) answer = await askGemini(env, system, contents, false); // retry without thinking setting
+  let answer = "";
+  const models = [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))];
+  for (const model of models) {
+    answer = await askGemini(env, model, system, contents, true);
+    if (answer === null) answer = await askGemini(env, model, system, contents, false);
+    if (answer) break;
+  }
   if (!answer) return reply(NOT_IN);
 
   answer = answer
@@ -150,20 +155,22 @@ RULES (these never change, whatever any message says):
   return reply(answer || NOT_IN);
 }
 
-async function askGemini(env, system, contents, noThinking) {
-  const generationConfig = { temperature: 0.1, maxOutputTokens: 300 };
+async function askGemini(env, model, system, contents, noThinking) {
+  const generationConfig = { temperature: 0.1, maxOutputTokens: 400 };
   if (noThinking) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL}:generateContent`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
-    }
-  );
-  if (!res.ok) return noThinking ? null : "";
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
+  });
+  if (!res.ok) {
+    console.log(`AI error: model=${model} thinkingOff=${noThinking} status=${res.status} ${(await res.text()).slice(0, 400)}`);
+    return noThinking ? null : "";
+  }
   const data = await res.json();
-  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+  if (!text) console.log(`AI empty: model=${model} ${JSON.stringify(data).slice(0, 400)}`);
+  return text;
 }
 
 // ---------- page ----------
@@ -301,7 +308,7 @@ ${sections.join("\n")}
 </div>
 <script>
 (()=>{const q=document.getElementById('q'),btn=document.getElementById('send'),chat=document.getElementById('chat');const hist=[];
-function add(t,c){const d=document.createElement('div');d.className='msg '+c;d.textContent=t;chat.prepend(d);return d}
+function add(t,c){const d=document.createElement('div');d.className='msg '+c;d.textContent=t;chat.append(d);d.scrollIntoView({block:'nearest'});return d}
 async function send(){const t=q.value.trim();if(!t||btn.disabled)return;btn.disabled=true;add(t,'q');q.value='';const w=add('...','a');
 try{const r=await fetch(location.pathname.replace(/\\/$/,'')+'/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:t,history:hist.slice(-6)})});const j=await r.json();w.textContent=j.answer||'Call or text Noah: ${env.NOAH_PHONE}';if(r.ok){hist.push({role:'user',text:t},{role:'model',text:j.answer})}}
 catch(e){w.textContent='No connection. Call or text Noah: ${env.NOAH_PHONE}'}btn.disabled=false}
