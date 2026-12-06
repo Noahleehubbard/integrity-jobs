@@ -113,6 +113,24 @@ details.panel[open]>summary{margin-bottom:12px}
 pre.json{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,monospace;background:#FAF9F6;border:1px solid var(--line);border-radius:8px;padding:10px;max-height:320px;overflow:auto;margin:8px 0 0}
 .sig img{max-width:100%;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:#fff}
 .code{font:12.5px ui-monospace,Menlo,monospace;background:#F4F2ED;border-radius:6px;padding:7px 9px;word-break:break-all}
+.qline{font-size:13.5px;color:var(--amber);background:var(--amberbg);border-radius:8px;padding:6px 10px;font-weight:500}
+.qline.ok{color:var(--green);background:var(--greenbg)}
+.draftnote{font-size:14px;color:var(--mut);background:#fff;border:1px dashed var(--line2);border-radius:10px;padding:10px 14px;margin-bottom:18px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12.5px;font-weight:500;padding:2px 9px;border-radius:999px;background:#EFEEEA;color:var(--mut)}
+.chip.missing{background:var(--amberbg);color:var(--amber)}.chip.conflict{background:var(--redbg);color:var(--red)}.chip.known{background:var(--greenbg);color:var(--green)}.chip.uncertain{background:#EEF0F6;color:var(--navy)}
+.qs{display:flex;flex-direction:column;gap:14px;margin-top:4px}
+.q{border-top:1px solid #F0EEE8;padding-top:12px}
+.q:first-child{border-top:0;padding-top:0}
+.q .qt{font-weight:500;margin-bottom:8px}
+.q .qi{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
+.q .qi label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--mut);flex:1;min-width:120px}
+.q textarea{width:100%;min-height:70px;padding:9px 11px;border:1px solid var(--line2);border-radius:8px;font:inherit;font-size:15px}
+.ev{font-size:13px;color:var(--mut)}
+.ev b{color:var(--ink);font-weight:500}
+table.found{width:100%;border-collapse:collapse;font-size:13.5px}
+table.found td{padding:7px 6px;border-top:1px solid #F0EEE8;vertical-align:top}
+table.found td:first-child{color:var(--mut);width:34%}
 /* activity */
 .day{font-size:13px;font-weight:600;color:var(--mut);margin:26px 0 8px}
 .day:first-child{margin-top:0}
@@ -176,6 +194,7 @@ function friendly(list){return (list||[]).map(function(f){return FIELD[f]||f}).f
 function warnings(j,hasAddress){var w=[];
   if(j.changedSinceAccepted)w.push('Changed after the sub signed: '+friendly(j.changedFields)+'. Let the sub know.');
   if(!hasAddress&&statusOf(j)!=='completed')w.push('No address yet');
+  if(j.paintscoutChanged&&statusOf(j)!=='draft')w.push('PaintScout quote #'+(j.paintscoutChanged.quoteNumber||'')+' changed after this went out: '+friendly(j.paintscoutChanged.fields)+'. The work order was not changed.');
   return w}
 function when(t,opt){if(!t)return '';var d=new Date(t);if(isNaN(d))return t;return d.toLocaleString('en-US',opt||{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}
 function who(by){by=String(by||'');if(by==='admin'||by==='admin (restore)')return 'You';if(by==='wizard')return 'You';if(by.indexOf('agent:')===0)return by.slice(6);if(by.indexOf('sub:')===0)return by.slice(4);return by||'Someone'}
@@ -214,6 +233,7 @@ function loadJobs(){return api('list').then(function(r){JOBS=r.jobs;return JOBS}
 function orders(tab){
   app.innerHTML='<div class="head"><h1>Work orders</h1><a class="btn" href="/new">+ Create work order</a></div><div class="tabs" id="tabs"></div><div id="cards"><div class="empty">Loading...</div></div>';
   loadJobs().then(function(jobs){
+    if(!$('#tabs'))return;
     var g={active:[],drafts:[],completed:[]};jobs.forEach(function(j){g[tabOf(j)].push(j)});
     $('#tabs').innerHTML=[['active','Active'],['drafts','Drafts'],['completed','Completed']].map(function(t){return '<button class="'+(t[0]===tab?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'<span class="ct">'+g[t[0]].length+'</span></button>'}).join('');
     $('#tabs').onclick=function(e){var b=e.target.closest('[data-tab]');if(b)location.hash='#/orders/'+b.dataset.tab};
@@ -230,13 +250,14 @@ function card(j){var n=names(j),s=statusOf(j),w=warnings(j,j.hasAddress);
   return '<div class="card" data-open="'+esc(j.id)+'"><div class="ctop"><div><div class="cname">'+esc(n.customer)+'</div>'+(n.type?'<div class="ctype">'+esc(n.type)+'</div>':'')+'</div><button class="dots" data-menu="'+esc(j.id)+'" aria-label="More">⋯</button></div>'+
   '<div>'+pill(s)+'</div>'+
   '<div style="display:flex;flex-direction:column;gap:3px"><div class="crow"><span>'+esc(dates(j.start,j.end)||'No dates yet')+'</span><b>'+esc(j.pay||'')+'</b></div><div class="crow"><span>'+esc(j.subName||j.acceptedBy||'No sub assigned')+'</span></div></div>'+
-  (w.length?'<div style="display:flex;flex-direction:column;gap:4px">'+w.map(function(x){return '<div class="warn">'+esc(x)+'</div>'}).join('')+'</div>':'')+'</div>'}
+  (w.length?'<div style="display:flex;flex-direction:column;gap:4px">'+w.map(function(x){return '<div class="warn">'+esc(x)+'</div>'}).join('')+'</div>':'')+
+  (s==='draft'&&j.openQuestions?'<div class="qline">'+j.openQuestions+' question'+(j.openQuestions>1?'s':'')+' for you'+(j.quoteNumber?' · PaintScout #'+esc(j.quoteNumber):'')+'</div>':s==='draft'&&j.quoteNumber?'<div class="qline ok">Ready to review · PaintScout #'+esc(j.quoteNumber)+'</div>':'')+'</div>'}
 
 /* ---------- one work order ---------- */
 var CUR={id:'',job:null};
 function jobView(id){
   app.innerHTML='<a class="back" href="#/">← Work orders</a><div class="empty">Loading...</div>';
-  api('job',{job:id}).then(function(r){CUR={id:id,job:r.job};renderJob()}).catch(function(e){app.innerHTML='<a class="back" href="#/">← Work orders</a><div class="empty err">'+esc(e.message)+'</div>'})}
+  api('job',{job:id}).then(function(r){if(location.hash.indexOf('#/job/')!==0)return;CUR={id:id,job:r.job};renderJob()}).catch(function(e){app.innerHTML='<a class="back" href="#/">← Work orders</a><div class="empty err">'+esc(e.message)+'</div>'})}
 function renderJob(){
   var id=CUR.id,j=CUR.job,n=names(j),s=statusOf(j),link=location.origin+'/job/'+id;
   var w=warnings(j,!!String(j.address||'').trim());
@@ -244,19 +265,26 @@ function renderJob(){
   var sched=[['Sub',j.subName||j.acceptedBy||'Not assigned']].concat(j.schedule||[],j.beforeArrive||[]);
   var h='<a class="back" href="#/orders/'+tabOf(j)+'">← Work orders</a>'+
   '<div class="dhead"><div>'+(n.type?'<div class="dtype">'+esc(n.type)+'</div>':'')+'<h1>'+esc(n.customer)+'</h1><div class="dsub">'+pill(s)+(j.updatedAt?'<span>Updated '+esc(when(j.updatedAt))+'</span>':'')+'</div></div>'+
-  '<div class="dact"><a class="btn ghost" href="'+esc(link)+'" target="_blank" rel="noopener">View as sub</a><button class="btn" id="primary">'+primary[1]+'</button><button class="dots" id="dmenu" data-menu="1" aria-label="More">⋯</button></div></div>'+
+  '<div class="dact">'+(s==='draft'?'':'<a class="btn ghost" href="'+esc(link)+'" target="_blank" rel="noopener">View as sub</a>')+'<button class="btn" id="primary">'+primary[1]+'</button><button class="dots" id="dmenu" data-menu="1" aria-label="More">⋯</button></div></div>'+
+  (s==='draft'?'<div class="draftnote">Draft. Subs cannot open its link until you mark it sent.'+(j.enrichment&&j.enrichment.reason?' '+esc(j.enrichment.reason)+'.':'')+'</div>':'')+
   (w.length?'<div class="alerts">'+w.map(function(x){return '<div class="warn">'+esc(x)+'</div>'}).join('')+'</div>':'')+
   '<div class="cols"><div class="col">'+
+  ((s==='draft'||j.facts)?'<div class="panel" id="gapPanel"><h3>Draft check</h3><div class="mut">Checking...</div></div>':'')+
   '<div class="panel"><h3>Schedule</h3><dl class="kv">'+sched.map(function(r){return '<dt>'+esc(r[0])+'</dt><dd>'+esc(r[1])+'</dd>'}).join('')+'</dl></div>'+
   scope(j)+photosPanel(j)+
   '</div><div class="col">'+
   '<div class="panel"><h3>Address and access</h3><div class="field"><label>Street address</label><input id="addr" value="'+esc(j.address||'')+'" placeholder="Add the address"></div><div class="field"><label>How they get in</label><input id="acc" value="'+esc(j.access||'')+'" placeholder="Lockbox, code, who lets them in"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span class="faint" style="font-size:13px">Hidden from the sub until they sign.</span><button class="btn sm" id="saveAddr" disabled>Save</button></div></div>'+
   (j.accepted?'<div class="panel sig"><h3>Signature</h3><div>Signed by <b>'+esc(j.acceptedBy||'')+'</b></div><div class="mut" style="font-size:14px">'+esc(when(j.acceptedAt,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}))+'</div><div style="margin-top:8px"><button class="link" id="showSig">Show signature</button></div><div id="sigBox"></div></div>':'')+
+  sourcesPanel(j)+
   '<details class="panel" id="hist"><summary>History</summary><div id="histBox" class="mut">Loading...</div></details>'+
   '<details class="panel"><summary>Technical details</summary><dl class="kv" style="font-size:14px"><dt>Job ID</dt><dd class="code">'+esc(id)+'</dd><dt>Sub link</dt><dd><button class="link" id="cpLink">Copy</button></dd><dt>Notion page</dt><dd>'+(j.notionPageId?'<span class="code">'+esc(j.notionPageId)+'</span>':'<span class="faint">Not linked</span>')+'</dd><dt>Last change</dt><dd>'+esc(j.updatedBy||'')+'</dd><dt>Status</dt><dd>'+esc(s)+'</dd></dl><div style="margin-top:10px"><button class="link" id="rawBtn">Show raw data</button></div><div id="rawBox"></div></details>'+
   '</div></div>';
   app.innerHTML=h;
-  $('#primary').onclick=function(){setStatus(primary[0])};
+  $('#primary').onclick=function(){
+    if(primary[0]==='sent'&&CUR.open>0&&!$('#primary').dataset.sure){$('#primary').dataset.sure=1;$('#primary').textContent=CUR.open+' open, send anyway?';return}
+    setStatus(primary[0])};
+  if($('#gapPanel'))loadGaps();
+  loadImgs(app);
   $('#dmenu').onclick=function(e){e.stopPropagation();var items=[{label:'Copy sub link',fn:function(){copy(link,'Sub link copied')}}];
     if(!j.accepted&&s!=='draft')items.push({label:'Move to drafts',fn:function(){setStatus('draft')}});
     if(s==='draft')items.push({label:'Mark complete',fn:function(){setStatus('completed')}});
@@ -270,6 +298,54 @@ function renderJob(){
   $('#rawBtn').onclick=function(){var b=$('#rawBox');b.innerHTML=b.innerHTML?'':'<pre class="json">'+esc(JSON.stringify(j,null,2))+'</pre>'};
   $('#hist').ontoggle=function(){if(this.open)loadHistory()};
   wirePhotos()}
+/* draft check */
+var STATE_NAME={known:'Known',missing:'Missing',uncertain:'Not sure',conflict:'Sources disagree'};
+function loadGaps(){api('gaps',{job:CUR.id}).then(function(g){CUR.gaps=g;CUR.open=g.questions.filter(function(q){return q.stage==='send'}).length;renderGaps()}).catch(function(e){var p=$('#gapPanel');if(p)p.innerHTML='<h3>Draft check</h3><div class="err">'+esc(e.message)+'</div>'})}
+function renderGaps(){var g=CUR.gaps,p=$('#gapPanel');if(!p||!g)return;var c=g.counts;
+  var byKey={};g.items.forEach(function(i){byKey[i.key]=i});
+  var h='<h3>Draft check<span class="chips">'+['known','missing','uncertain','conflict'].filter(function(k){return c[k]}).map(function(k){return '<span class="chip '+k+'">'+c[k]+' '+({known:'known',missing:'missing',uncertain:'to confirm',conflict:c[k]>1?'disagreements':'disagreement'})[k]+'</span>'}).join('')+'</span></h3>';
+  if(g.leaks&&g.leaks.length)h+='<div class="alerts" style="margin-bottom:12px">'+g.leaks.map(function(x){return '<div class="warn">Customer price would show to the sub: '+esc(x)+'</div>'}).join('')+'</div>';
+  var qs=g.questions;
+  if(!qs.length)h+='<div class="mut">Nothing missing. Review it, then mark it sent.</div>';
+  else h+='<div class="qs">'+qs.map(function(q,i){return '<div class="q" data-qi="'+i+'"><div class="qt">'+esc(q.text)+(q.stage==='sign'?' <span class="faint" style="font-weight:400">(later is fine)</span>':'')+'</div>'+answerInputs(q,byKey)+'</div>'}).join('')+'</div>';
+  h+='<details style="margin-top:14px"><summary class="link" style="cursor:pointer;font-size:14px">What I found, and where</summary>'+foundTable(g)+'</details>';
+  p.innerHTML=h;
+  p.onclick=function(e){var b=e.target.closest('[data-save]'),y=e.target.closest('[data-yes]');if(!b&&!y)return;var qd=e.target.closest('.q'),q=qs[+qd.dataset.qi];
+    var body={answers:{}};
+    if(y){body.questionId=q.id;body.answer=y.dataset.yes}
+    else{qd.querySelectorAll('[data-k]').forEach(function(inp){if(inp.value.trim())body.answers[inp.dataset.k]=inp.value.trim()});
+      var t=qd.querySelector('[data-free]');if(t&&t.value.trim()){body.questionId=q.id;body.answer=t.value.trim()}
+      if(!Object.keys(body.answers).length&&!body.questionId){toast('Type an answer first');return}}
+    post('answer',{job:CUR.id},body).then(function(r){CUR.job=r.job;CUR.gaps=r.gaps;JOBS=null;renderJob();toast('Saved')}).catch(function(err){toast(err.message)})}}
+function answerInputs(q,byKey){
+  if(q.id.indexOf('scope:')===0)return '<div class="qi"><button class="btn sm" data-yes="yes">Yes, add it</button><button class="btn ghost sm" data-yes="no">No, leave it out</button></div>';
+  if(q.id.indexOf('q:')===0)return '<div class="qi"><label>Answer<input class="inp" data-free="1"></label><button class="btn sm" data-save="1">Save</button></div>';
+  if(q.id==='photos')return '<div class="faint" style="font-size:13.5px">Use Photos below.</div>';
+  var ins=[];
+  q.keys.forEach(function(k){var it=byKey[k]||{};
+    if(k==='paint')ins.push('<label style="flex-basis:100%">One line per surface: Surface: color, product, sheen, coats<textarea data-k="paint" placeholder="Walls: SW 7036 Accessible Beige, Duration, matte, 2"></textarea></label>');
+    else if(k.indexOf('paint|')===0){var surf=k.slice(6);[].concat(it.missingParts||[],it.conflictParts||[],it.unsureParts||[]).forEach(function(part){ins.push('<label>'+esc((it.label||'').replace('Paint for ',''))+' '+part+'<input class="inp" data-k="'+esc(k+'|'+part)+'"></label>')})}
+    else{var opts=(it.options||[]).map(function(o){return o.value});ins.push('<label>'+esc(it.label||k)+'<input class="inp" data-k="'+esc(k)+'" value="'+esc(opts.length?'':(it.value&&typeof it.value==='string'?it.value:''))+'" placeholder="'+esc(opts.join(' or '))+'"></label>')}});
+  return '<div class="qi">'+ins.join('')+'<button class="btn sm" data-save="1">Save</button></div>'}
+function foundTable(g){
+  return '<table class="found">'+g.items.map(function(i){var v=Array.isArray(i.value)?(i.value.length?i.value.length+' lines':''):String(i.value||'');
+    var src=(i.sources||[]).slice(-3).map(function(s){return '<div class="ev"><b>'+esc(s.name)+'</b>'+(s.ref?' · '+esc(s.ref):'')+(s.value&&typeof s.value!=='object'&&String(s.value)!==v?': '+esc(String(s.value).slice(0,80)):'')+(s.note?' · '+esc(s.note):'')+(s.confidence==='low'?' · low confidence':'')+'</div>'}).join('');
+    return '<tr><td>'+esc(i.label)+'</td><td><span class="chip '+i.state+'">'+STATE_NAME[i.state]+'</span> '+esc(v.slice(0,90))+src+'</td></tr>'}).join('')+'</table>'}
+function sourcesPanel(j){var L=j.links||{},rows=[];
+  if(L.paintscoutQuoteNumber!=null||L.paintscoutQuoteId)rows.push(['PaintScout','Quote #'+(L.paintscoutQuoteNumber!=null?L.paintscoutQuoteNumber:'')+(j.customerStatus?' · '+j.customerStatus:'')]);
+  if(j.notionPageId)rows.push(['Notion','<a href="https://www.notion.so/'+esc(j.notionPageId)+'" target="_blank" rel="noopener">Job page</a>']);
+  if((L.plaudIds||[]).length)rows.push(['Recordings',L.plaudIds.length+'']);
+  if((L.gmailThreadIds||[]).length)rows.push(['Email threads',L.gmailThreadIds.length+'']);
+  if((L.calendarEventIds||[]).length)rows.push(['Calendar',L.calendarEventIds.length+' events']);
+  if(j.enrichment&&j.enrichment.at)rows.push(['Checked',esc(when(j.enrichment.at))+(j.enrichment.by?' by '+esc(String(j.enrichment.by).replace('agent:','')):'')]);
+  if(!rows.length)return '';
+  return '<div class="panel"><h3>Sources</h3><dl class="kv" style="font-size:14px">'+rows.map(function(r){return '<dt>'+r[0]+'</dt><dd>'+(r[0]==='Notion'?r[1]:esc(r[1]))+'</dd>'}).join('')+'</dl></div>'}
+/* photos load with the admin key, so draft photos stay private */
+var IMGS={};
+function loadImgs(root){root.querySelectorAll('img[data-auth]').forEach(function(img){var u=img.dataset.auth;
+  if(IMGS[u]){img.src=IMGS[u];return}
+  fetch(u,{headers:{'x-admin-key':KEY}}).then(function(r){return r.ok?r.blob():null}).then(function(b){if(b){IMGS[u]=URL.createObjectURL(b);img.src=IMGS[u]}})})}
+document.addEventListener('click',function(e){var a=e.target.closest('a[data-open-img]');if(!a)return;e.preventDefault();var u=IMGS[a.dataset.openImg];if(u)window.open(u,'_blank')});
 function setStatus(st){post('setStatus',{job:CUR.id,status:st}).then(function(r){CUR.job=r.job;JOBS=null;renderJob();toast({completed:'Marked complete',draft:'Moved to drafts',sent:'Marked as sent',active:'Reopened'}[st])}).catch(function(e){toast(e.message)})}
 function scope(j){var h='';
   if(j.summary)h+='<div>'+esc(j.summary)+'</div>';
@@ -278,6 +354,7 @@ function scope(j){var h='';
   var diff=(j.different||[]).filter(function(d){return d.text});
   if(diff.length)h+='<h4>Different on this job</h4><ul class="list">'+diff.map(function(d){return '<li><span class="m" style="color:var(--gold)">!</span><span>'+esc(d.text)+'</span></li>'}).join('')+'</ul>';
   if((j.paint||[]).length)h+='<h4>Paint</h4><div>'+j.paint.map(function(p){return '<div class="paint"><span class="sw" style="background:'+(/^#[0-9a-fA-F]{3,8}$/.test(p.swatch||'')?p.swatch:'#E6E3DC')+'"></span><div><div style="font-weight:500">'+esc(p.surface)+'</div><div class="mut" style="font-size:14px">'+esc([p.color,p.detail].filter(Boolean).join(' · '))+'</div></div></div>'}).join('')+'</div>';
+  if((j.prep||[]).length)h+='<h4>Prep and application</h4><ul class="list">'+j.prep.map(function(x){return '<li><span class="m faint">·</span><span>'+esc(x)+'</span></li>'}).join('')+'</ul>';
   if(j.notes)h+='<h4>Notes</h4><div>'+esc(j.notes)+'</div>';
   if((j.checklist||[]).length)h+='<h4>Before they leave</h4><ul class="list">'+j.checklist.map(function(x){return '<li><span class="m faint">·</span><span>'+esc(x)+'</span></li>'}).join('')+'</ul>';
   if((j.callNoah||[]).length)h+='<h4>Call Noah if</h4><ul class="list">'+j.callNoah.map(function(x){return '<li><span class="m faint">·</span><span>'+esc(x)+'</span></li>'}).join('')+'</ul>';
@@ -286,7 +363,7 @@ function scope(j){var h='';
 /* photos */
 var PICK='photos',QUEUE=Promise.resolve();
 function photosPanel(j){var id=CUR.id,ph=j.photos||[],df=((j.different||[])[0]||{}).photos||[];
-  var tile=function(f,slot){return '<div class="th"><a href="/photos/'+esc(id)+'/'+encodeURIComponent(f)+'" target="_blank" rel="noopener"><img src="/photos/'+esc(id)+'/'+encodeURIComponent(f)+'" loading="lazy" alt=""></a><button class="x" data-rm="'+esc(f)+'" data-slot="'+slot+'" aria-label="Remove">×</button></div>'};
+  var tile=function(f,slot){var u='/photos/'+esc(id)+'/'+encodeURIComponent(f);return '<div class="th"><a href="#" data-open-img="'+u+'"><img data-auth="'+u+'" alt=""></a><button class="x" data-rm="'+esc(f)+'" data-slot="'+slot+'" aria-label="Remove">×</button></div>'};
   return '<div class="panel" id="phPanel"><h3>Photos<span class="faint" style="font-weight:400;font-size:13px">'+(ph.length+df.length||'')+'</span></h3>'+
   (ph.length?'<div class="photos">'+ph.map(function(f){return tile(f,'photos')}).join('')+'</div>':'')+
   '<div class="drop" data-drop="photos">Drop photos here or click to add</div>'+
@@ -325,8 +402,8 @@ var VERB={create:'created',edit:'edited',replace:'replaced',accept:'signed','add
 function activity(){
   app.innerHTML='<div class="narrow"><div class="head"><h1>Activity</h1></div><div id="acts"><div class="empty">Loading...</div></div><div id="more" style="margin-top:16px"></div></div>';
   var lastDay='',byId={};
-  (JOBS?Promise.resolve(JOBS):loadJobs()).catch(function(){return []}).then(function(jobs){jobs.forEach(function(j){byId[j.id]=j});$('#acts').innerHTML='';page('')});
-  function page(cursor){api('log',cursor?{cursor:cursor}:{}).then(function(r){
+  (JOBS?Promise.resolve(JOBS):loadJobs()).catch(function(){return []}).then(function(jobs){if(!$('#acts'))return;jobs.forEach(function(j){byId[j.id]=j});$('#acts').innerHTML='';page('')});
+  function page(cursor){api('log',cursor?{cursor:cursor}:{}).then(function(r){if(!$('#acts'))return;
     var h='';if(!r.items.length&&!cursor){$('#acts').innerHTML='<div class="empty">Nothing yet.</div>';return}
     r.items.forEach(function(i){var d=new Date(i.at),day=d.toDateString();
       if(day!==lastDay){lastDay=day;var t=new Date(),y=new Date(Date.now()-864e5);h+='<div class="day">'+(day===t.toDateString()?'Today':day===y.toDateString()?'Yesterday':esc(when(i.at,{weekday:'short',month:'short',day:'numeric'})))+'</div>'}
@@ -344,10 +421,28 @@ function settings(){
   '<div class="panel"><h3>Admin access</h3><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span class="mut">Signed in on this device.</span><button class="btn ghost sm" id="so">Sign out</button></div></div>'+
   '<div class="panel"><h3>Agent keys</h3><div class="mut" style="font-size:14px;margin-bottom:12px">Let Claude or another AI read and edit work orders. A key is shown once. Revoking it stops it right away.</div>'+
   '<div class="row"><input class="inp" id="kn" placeholder="Name, e.g. Claude"><button class="btn" id="kc">Create key</button></div><div id="knew"></div><div id="kl" style="margin-top:14px"></div></div>'+
+  '<div class="panel"><h3>PaintScout webhook</h3><div class="mut" style="font-size:14px;margin-bottom:12px">When a quote is sent, PaintScout tells this site and a draft work order is made from it automatically. No AI is used for that step.</div><div id="hookBox" class="mut">Loading...</div></div>'+
+  '<div class="panel"><h3>Claude feed link</h3><div class="mut" style="font-size:14px;margin-bottom:12px">A private page listing every job for Claude to read. The original link is in the public code on GitHub, so make a new one.</div><div id="feedBox" class="mut">Loading...</div></div>'+
   '<details class="panel"><summary>Connect to Claude</summary><div class="mut" style="font-size:14px;line-height:1.6">Create a key above and copy its connector URL. In claude.ai, open Customize, then Connectors, then Add custom connector. Paste the URL and click Add. Agents that use the REST API send the key as <span class="code">Authorization: Bearer &lt;key&gt;</span> to <span class="code">/api/v1</span>.</div></details>'+
   '</div></div>';
   $('#so').onclick=function(){signOut()};
-  var list=function(){api('keys').then(function(r){$('#kl').innerHTML=r.keys.length?r.keys.map(function(k){return '<div class="krow"><div><div style="font-weight:500">'+esc(k.name)+'</div><div class="faint" style="font-size:13px">Created '+esc(when(k.created,{month:'short',day:'numeric',year:'numeric'}))+'</div></div><button class="link red" data-rev="'+k.hash+'">Revoke</button></div>'}).join(''):'<div class="faint" style="font-size:14px">No keys yet.</div>'})};
+  var hook=function(){api('hook').then(function(r){if(!$('#hookBox'))return;var h='';
+    h+=r.hook?'<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>On since '+esc(when(r.hook.created,{month:'short',day:'numeric',year:'numeric'}))+'</span><span style="display:flex;gap:12px"><button class="link" id="hkNew">Make a new URL</button><button class="link red" id="hkOff">Turn off</button></span></div>':'<button class="btn sm" id="hkNew">Create webhook URL</button>';
+    h+='<div id="hkUrl"></div>';
+    if(r.pending.length)h+='<h4>Waiting to be fetched</h4>'+r.pending.map(function(p){return '<div class="ev">Quote '+esc(p.quoteId)+' · '+esc(p.event||'')+' · '+esc(when(p.at))+'</div>'}).join('');
+    if(r.events.length)h+='<h4>Recent events</h4>'+r.events.map(function(e){return '<div class="ev"><b>'+esc(e.event||'event')+'</b> · '+esc(when(e.at))+(e.quoteId?' · quote '+esc(String(e.quoteId).slice(0,8)):'')+'</div>'}).join('');
+    $('#hookBox').innerHTML=h;$('#hookBox').className='';
+    var mk=$('#hkNew');if(mk)mk.onclick=function(){if(r.hook&&!mk.dataset.sure){mk.dataset.sure=1;mk.textContent='The old URL stops working. Click again';return}
+      post('hookCreate',{}).then(function(x){$('#hkUrl').innerHTML='<div class="newkey"><b>Copy this now. It will not be shown again.</b><div class="code">'+esc(x.url)+'</div><div><button class="btn sm" data-cp="'+esc(x.url)+'">Copy URL</button></div><div class="mut">In PaintScout, add a webhook with this URL for quote sent, accepted and updated events.</div></div>'})}
+    var off=$('#hkOff');if(off)off.onclick=function(){if(!off.dataset.sure){off.dataset.sure=1;off.textContent='Click again to turn off';return}post('hookDelete',{}).then(hook)}}).catch(function(e){$('#hookBox').innerHTML='<div class="err">'+esc(e.message)+'</div>'})};
+  hook();
+  $('#hookBox').addEventListener('click',function(e){var b=e.target.closest('[data-cp]');if(b)copy(b.dataset.cp)});
+  var feed=function(){api('feed').then(function(r){if(!$('#feedBox'))return;$('#feedBox').className='';$('#feedBox').innerHTML=(r.rotated?'<div class="mut">Private link made '+esc(when(r.created,{month:'short',day:'numeric',year:'numeric'}))+'. The old public one no longer works.</div>':'<div class="warn">Still using the link that is visible on GitHub.</div>')+'<div style="margin-top:10px"><button class="btn sm" id="fdNew">Make a new feed link</button></div><div id="fdUrl"></div>';
+    $('#fdNew').onclick=function(){var b=$('#fdNew');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Old link stops working. Click again';return}
+      post('feedRotate',{}).then(function(x){$('#fdUrl').innerHTML='<div class="newkey"><b>Copy this now.</b><div class="code">'+esc(x.url)+'</div><div><button class="btn sm" data-cp="'+esc(x.url)+'">Copy link</button></div><div class="mut">Update the job-lookup skill with this link.</div></div>';feed2()})}}).catch(function(){})};
+  var feed2=function(){};feed();
+  $('#feedBox').addEventListener('click',function(e){var b=e.target.closest('[data-cp]');if(b)copy(b.dataset.cp)});
+  var list=function(){api('keys').then(function(r){if(!$('#kl'))return;$('#kl').innerHTML=r.keys.length?r.keys.map(function(k){return '<div class="krow"><div><div style="font-weight:500">'+esc(k.name)+'</div><div class="faint" style="font-size:13px">Created '+esc(when(k.created,{month:'short',day:'numeric',year:'numeric'}))+'</div></div><button class="link red" data-rev="'+k.hash+'">Revoke</button></div>'}).join(''):'<div class="faint" style="font-size:14px">No keys yet.</div>'})};
   list();
   $('#kc').onclick=function(){post('keyCreate',{},{name:$('#kn').value}).then(function(r){$('#kn').value='';
     $('#knew').innerHTML='<div class="newkey"><b>'+esc(r.name)+': copy these now. They will not be shown again.</b><div class="mut">Claude connector URL</div><div class="code">'+esc(r.mcpUrl)+'</div><div><button class="btn sm" data-cp="'+esc(r.mcpUrl)+'">Copy connector URL</button></div><div class="mut" style="margin-top:4px">API key</div><div class="code">'+esc(r.key)+'</div><div><button class="btn ghost sm" data-cp="'+esc(r.key)+'">Copy API key</button></div></div>';list()}).catch(function(e){toast(e.message)})};

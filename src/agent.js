@@ -4,6 +4,9 @@
 
 import { getJob } from "./admin.js";
 import { ID_RE, SYSTEM_FIELDS, saveJob, listJobIds, newJobId, normNotion, noDashes, rnd } from "./store.js";
+import { upsertFromPaintScout, findByLink, setLinks, priceNumbers, priceLeaks, gapsFor } from "./drafts.js";
+import { applyFacts } from "./gaps.js";
+import { listPending, clearPending } from "./hooks.js";
 
 const STATIC_JOBS = ["holden-ext-r3ta1s"];
 const MAX_JOB_BYTES = 200 * 1024;
@@ -86,6 +89,7 @@ const SHAPES = {
   photos: strArr,
   checklist: strArr,
   callNoah: strArr,
+  prep: strArr,
   different: (v) => Array.isArray(v) && v.every((d) => d && typeof d === "object" && typeof (d.text ?? "") === "string" && strArr(d.photos ?? [])),
   paint: (v) => Array.isArray(v) && v.every((p) => p && typeof p === "object" && ["surface", "swatch", "color", "detail", "product", "sheen", "coats", "orderNumber", "notes"].every((k) => p[k] === undefined || typeof p[k] === "string")),
   status: (v) => typeof v === "string",
@@ -94,7 +98,7 @@ const SHAPES = {
 };
 
 // Fields a sub can see on the job page or through its question box.
-const SUB_VISIBLE = ["title", "schedule", "beforeArrive", "address", "access", "summary", "different", "included", "notIncluded", "paint", "checklist", "callNoah", "notes"];
+const SUB_VISIBLE = ["title", "schedule", "beforeArrive", "address", "access", "summary", "different", "included", "notIncluded", "prep", "paint", "checklist", "callNoah", "notes"];
 
 function guardSubVisible(job, env) {
   const noah = String(env.NOAH_PHONE || "").replace(/\D/g, "");
@@ -214,6 +218,8 @@ export const ops = {
     fields = noDashes(fields || {});
     checkFields(fields, { creating: false });
     if (!Object.keys(fields).length) throw new ApiError(400, "No fields to change.");
+    if (prev.status === "draft" && "status" in fields && fields.status !== "draft")
+      throw new ApiError(403, "Drafts are published only by Noah (Mark as sent on the dashboard). Agents cannot change a draft's status.");
     const job = structuredClone(prev);
     for (const [k, v] of Object.entries(fields)) {
       if (v === null) delete job[k];
@@ -222,6 +228,8 @@ export const ops = {
     if (!job.title) throw new ApiError(400, "title cannot be removed.");
     guardSubVisible(Object.fromEntries(Object.keys(fields).filter((k) => fields[k] !== null).map((k) => [k, job[k]])), env);
     if (JSON.stringify(job).length > MAX_JOB_BYTES) throw new ApiError(413, "Job too large.");
+    const leaks = priceLeaks(job, await priceNumbers(env, id));
+    if (leaks.length) throw new ApiError(400, "Blocked: a customer price from the PaintScout quote would show to the sub.", { problems: leaks });
     const { job: saved, changed } = await saveJob(env, id, job, { by: `agent:${agent.name}`, prev });
     return { id, changed, job: saved };
   },
@@ -236,6 +244,90 @@ export const ops = {
     const job = { ...structuredClone(prev), notionPageId: n };
     const { job: saved } = await saveJob(env, id, job, { by: `agent:${agent.name}`, prev, action: "link-notion" });
     return { id, notionPageId: n, job: saved };
+  },
+
+  async importPaintScout(env, origin, agent, { quote, notionPageId }) {
+    if (!quote || typeof quote !== "object") throw new ApiError(400, "Send quote: the PaintScout quote JSON (getQuote, display work-order or quote).");
+    let r;
+    try {
+      r = await upsertFromPaintScout(env, origin, quote, { by: `agent:${agent.name}`, notionPageId: notionPageId ? normNotion(notionPageId) || notionPageId : undefined });
+    } catch (e) {
+      throw new ApiError(400, String(e.message || e));
+    }
+    await clearPending(env, quote.id);
+    return { id: r.id, created: r.created, changed: r.changed, kept: r.kept, link: `${origin}/job/${r.id}`, status: r.job.status, gaps: summarizeGaps(r.gaps), leaks: r.leaks };
+  },
+
+  async listDrafts(env, origin) {
+    const drafts = [];
+    for (const id of await listJobIds(env, STATIC_JOBS)) {
+      const j = await getJob(env, origin, id);
+      if (!j || j.status !== "draft") continue;
+      const g = await gapsFor(env, id, j);
+      drafts.push({ ...summaryOf(id, j, origin), links: j.links || {}, enrichment: j.enrichment || null, counts: g.counts, openQuestions: g.questions.length });
+    }
+    return { drafts, pendingQuotes: await listPending(env) };
+  },
+
+  async addFacts(env, origin, agent, { id, facts }) {
+    if (!Array.isArray(facts) || !facts.length) throw new ApiError(400, "facts must be a non-empty array of {key, value, source, ref, confidence, note, apply}.");
+    if (facts.length > 100) throw new ApiError(400, "At most 100 facts per call.");
+    const prev = await mustJob(env, origin, id);
+    const job = structuredClone(prev);
+    const res = applyFacts(job, noDashes(facts), `agent:${agent.name}`);
+    if (prev.status !== "draft" && res.applied.length) {
+      // A job a sub has seen or signed is never changed by facts: keep the evidence, drop the edits.
+      const keep = structuredClone(prev);
+      keep.facts = job.facts;
+      return await finishFacts(env, origin, agent, id, prev, keep, { ...res, applied: [], note: "Job is not a draft: facts recorded, nothing applied." });
+    }
+    guardSubVisible(Object.fromEntries(res.applied.filter((k) => !k.startsWith("paint|")).map((k) => [fieldKey(k), job[fieldKey(k)]]).filter(([, v]) => v !== undefined)), env);
+    const leaks = priceLeaks(job, await priceNumbers(env, id));
+    if (leaks.length) throw new ApiError(400, "Blocked: a customer price from the PaintScout quote would show to the sub.", { problems: leaks });
+    return await finishFacts(env, origin, agent, id, prev, job, res);
+  },
+
+  async getGaps(env, origin, { id }) {
+    const job = await mustJob(env, origin, id);
+    const g = await gapsFor(env, id, job);
+    return { id, status: job.status, title: job.title, ...g };
+  },
+
+  async setJobLinks(env, origin, agent, { id, links }) {
+    if (!links || typeof links !== "object") throw new ApiError(400, "links must be an object.");
+    const prev = await mustJob(env, origin, id);
+    const job = structuredClone(prev);
+    const clean = {};
+    for (const k of ["paintscoutQuoteId", "paintscoutContactId", "notionCustomerId", "paintscoutQuoteNumber"]) if (links[k] != null) clean[k] = String(links[k]).slice(0, 80);
+    for (const k of ["plaudIds", "gmailThreadIds", "calendarEventIds"]) if (Array.isArray(links[k])) clean[k] = links[k].map((x) => String(x).slice(0, 120)).slice(0, 50);
+    if (clean.paintscoutQuoteId) {
+      const other = await findByLink(env, "paintscoutQuoteId", clean.paintscoutQuoteId);
+      if (other && other[0] && other[0] !== id && (await getJob(env, origin, other[0]))) throw new ApiError(409, `That PaintScout quote is already linked to job ${other[0]}.`);
+    }
+    await setLinks(env, id, job, clean);
+    if (links.notionPageId) job.notionPageId = normNotion(links.notionPageId) || job.notionPageId;
+    const { job: saved } = await saveJob(env, id, job, { by: `agent:${agent.name}`, prev, action: "links" });
+    return { id, links: saved.links, notionPageId: saved.notionPageId || "" };
+  },
+
+  async findByLinkOp(env, origin, { kind, value }) {
+    if (kind === "notionPageId") return ops.findByNotion(env, origin, { notionPageId: value });
+    const ids = await findByLink(env, kind, value);
+    const jobs = [];
+    for (const jid of ids || []) {
+      const j = await getJob(env, origin, jid);
+      if (j) jobs.push(summaryOf(jid, j, origin));
+    }
+    if (!jobs.length) throw new ApiError(404, "No job linked to that id.");
+    return { jobs };
+  },
+
+  async markEnriched(env, origin, agent, { id, sources, note }) {
+    const prev = await mustJob(env, origin, id);
+    const job = structuredClone(prev);
+    job.enrichment = { needed: false, at: new Date().toISOString(), by: `agent:${agent.name}`, sources: Array.isArray(sources) ? sources.map(String).slice(0, 20) : [], note: String(note || "").slice(0, 500) };
+    const { job: saved } = await saveJob(env, id, job, { by: `agent:${agent.name}`, prev, action: "enriched" });
+    return { id, enrichment: saved.enrichment };
   },
 
   async addPhoto(env, origin, agent, { id, url, base64, contentType, slot = "photos", n = 0 }) {
@@ -277,6 +369,16 @@ export const ops = {
   },
 };
 
+const fieldKey = (k) => (["Start", "End", "Days", "Arrive", "Out by", "Walkthrough (tentative)", "Est. hours", "Your pay", "Paid"].includes(k) ? "schedule" : ["location", "paintPickup", "driveTime"].includes(k) ? "beforeArrive" : k === "sub" ? "subName" : k);
+
+const summarizeGaps = (g) => ({ counts: g.counts, questions: g.questions, leaks: g.leaks || [] });
+
+async function finishFacts(env, origin, agent, id, prev, job, res) {
+  const { job: saved } = await saveJob(env, id, job, { by: `agent:${agent.name}`, prev, action: "facts" });
+  const g = await gapsFor(env, id, saved);
+  return { id, recorded: res.recorded, applied: res.applied, conflicts: res.conflicts, skipped: res.skipped, note: res.note, gaps: summarizeGaps(g) };
+}
+
 // ---------- REST ----------
 
 const API_HELP = {
@@ -290,7 +392,15 @@ const API_HELP = {
     "PATCH /api/v1/jobs/<id>": "Edit. Body: { baseUpdatedAt, fields: {field: value, field2: null to remove} }. 409 + current job if stale.",
     "POST /api/v1/jobs/<id>/photos": "Add photo. Body: { url } or { base64, contentType }, optional slot: photos|diff, n: which 'different' note.",
     "PUT /api/v1/jobs/<id>/notion": "Link a Notion page. Body: { notionPageId }",
+    "POST /api/v1/drafts/paintscout": "Build or update the draft for a PaintScout quote. Body: { quote: <getQuote JSON>, notionPageId? }. Prices are never copied.",
+    "GET /api/v1/drafts": "Drafts with enrichment state and open question counts, plus PaintScout quotes waiting to be fetched (from the webhook).",
+    "POST /api/v1/jobs/<id>/facts": "Record what a source says. Body: { facts: [{ key, value, source, ref, confidence: high|medium|low, note, apply? }] }. Never overwrites what Noah set. Drafts only get values applied.",
+    "GET /api/v1/jobs/<id>/gaps": "Known / missing / uncertain / conflict per work order field, plus the questions for Noah.",
+    "PUT /api/v1/jobs/<id>/links": "Permanent ids: { paintscoutQuoteId, paintscoutContactId, notionCustomerId, notionPageId, plaudIds[], gmailThreadIds[], calendarEventIds[] }",
+    "GET /api/v1/jobs/by-link/<kind>/<value>": "kind: paintscoutQuoteId | paintscoutContactId | notionCustomerId | plaudIds | gmailThreadIds | calendarEventIds | notionPageId",
+    "POST /api/v1/jobs/<id>/enriched": "Mark a draft enriched. Body: { sources: [..], note }",
   },
+  factKeys: "Start, End, Days, Arrive, Out by, Walkthrough (tentative), Est. hours, Your pay, Paid, sub, location, paintPickup, driveTime, address, access, summary, notes, included, notIncluded, different, prep, checklist, callNoah, paint ({surface, color, swatch, product, sheen, coats, orderNumber, notes}), question (text for Noah), scopeDecision ({item, sub}), note",
   fields: {
     title: "string, e.g. 'Interior Repaint · Smith'",
     schedule: "[[label, value]] labels: Start, End, Days, Arrive, Out by, Walkthrough (tentative), Est. hours, Your pay, Paid",
@@ -298,7 +408,7 @@ const API_HELP = {
     address: "string, hidden from sub until signed", access: "string, hidden from sub until signed",
     summary: "string", different: "[{text, photos[]}] job nuances", markupKey: "boolean, shows green/red photo key",
     included: "string[]", notIncluded: "string[]", paint: "[{surface, swatch '#hex', color, product, sheen, coats, orderNumber, notes}] (detail = older free-text form)",
-    photos: "string[] file names (use the photos endpoint to add)", checklist: "string[]", callNoah: "string[]", notes: "string",
+    photos: "string[] file names (use the photos endpoint to add)", checklist: "string[]", callNoah: "string[]", notes: "string", prep: "string[] prep and application steps",
     status: "offer | accepted | any custom word (offer/accepted are set automatically)", subName: "string", notionPageId: "string",
     custom: "Any other camelCase field is stored and never shown to subs.",
   },
@@ -328,7 +438,13 @@ export async function handleApi(request, env, url) {
     };
 
     if (parts.length === 0 && m === "GET") return json(API_HELP);
+    if (parts[0] === "drafts" && parts.length === 1 && m === "GET") return json(await ops.listDrafts(env, origin));
+    if (parts[0] === "drafts" && parts[1] === "paintscout" && m === "POST") {
+      const b = await body();
+      return json(await ops.importPaintScout(env, origin, agent, { quote: b.quote || b, notionPageId: b.notionPageId }), 201);
+    }
     if (parts[0] !== "jobs") throw new ApiError(404, "Unknown endpoint. GET /api/v1 for the list.");
+    if (parts[1] === "by-link" && parts.length === 4 && m === "GET") return json(await ops.findByLinkOp(env, origin, { kind: parts[2], value: decodeURIComponent(parts[3]) }));
     if (parts.length === 1 && m === "GET")
       return json(await ops.listJobs(env, origin, { updatedSince: url.searchParams.get("updatedSince"), status: url.searchParams.get("status") }));
     if (parts.length === 1 && m === "POST") {
@@ -345,6 +461,10 @@ export async function handleApi(request, env, url) {
     }
     if (parts.length === 3 && parts[2] === "photos" && m === "POST") return json(await ops.addPhoto(env, origin, agent, { id, ...(await body()) }), 201);
     if (parts.length === 3 && parts[2] === "notion" && (m === "PUT" || m === "POST")) return json(await ops.linkNotion(env, origin, agent, { id, ...(await body()) }));
+    if (parts.length === 3 && parts[2] === "facts" && m === "POST") return json(await ops.addFacts(env, origin, agent, { id, facts: (await body()).facts }));
+    if (parts.length === 3 && parts[2] === "gaps" && m === "GET") return json(await ops.getGaps(env, origin, { id }));
+    if (parts.length === 3 && parts[2] === "links" && (m === "PUT" || m === "POST")) return json(await ops.setJobLinks(env, origin, agent, { id, links: await body() }));
+    if (parts.length === 3 && parts[2] === "enriched" && m === "POST") return json(await ops.markEnriched(env, origin, agent, { id, ...(await body()) }));
     if (m === "DELETE") throw new ApiError(403, "Agent keys cannot delete jobs.");
     throw new ApiError(404, "Unknown endpoint. GET /api/v1 for the list.");
   } catch (e) {
@@ -412,6 +532,51 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { id: { type: "string" }, notionPageId: { type: "string" } }, required: ["id", "notionPageId"] },
     run: (env, o, a, i) => ops.linkNotion(env, o, a, i),
   },
+  {
+    name: "import_paintscout_quote",
+    description: "Build or update the DRAFT work order for a PaintScout quote. Pass the full JSON from the PaintScout connector's getQuote (display work-order is best). Prices, customer phone and email are never copied. Returns the draft id and the questions still open. Drafts are invisible to subs until Noah marks them sent.",
+    inputSchema: { type: "object", properties: { quote: { type: "object", description: "PaintScout getQuote response body" }, notionPageId: { type: "string", description: "Notion Job page id or URL, if known" } }, required: ["quote"] },
+    run: (env, o, a, i) => ops.importPaintScout(env, o, a, i),
+  },
+  {
+    name: "list_drafts",
+    description: "Draft work orders with their enrichment state and open question counts, plus PaintScout quotes the webhook queued for fetching.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+    run: (env, o, a, i) => ops.listDrafts(env, o),
+  },
+  {
+    name: "add_facts",
+    description: "Record what a source says about a work order, with where it came from. Each fact: {key, value, source (paintscout|notion|plaud|gmail|calendar|texts|noah|sw-label|photo), ref (page id, recording id + time, thread id), confidence (high|medium|low), note, apply (default true)}. Keys: Start, End, Days, Arrive, Out by, Walkthrough (tentative), Est. hours, Your pay, Paid, sub, location, paintPickup, driveTime, address, access, summary, notes, included, notIncluded, different (job-specific instruction), prep, checklist, callNoah, paint (object {surface, color, swatch, product, sheen, coats, orderNumber, notes}), question (a question only Noah can answer), scopeDecision ({item, sub: true|false} when a source says outright whose work a PaintScout line is, e.g. Notion says a carpenter does the repair), note. Only drafts get values applied; low-confidence facts are shown, never applied; nothing Noah set is overwritten; disagreeing sources become a conflict question. Never invent a value: if no source says it, do not send a fact.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, facts: { type: "array", items: { type: "object" } } }, required: ["id", "facts"] },
+    run: (env, o, a, i) => ops.addFacts(env, o, a, i),
+  },
+  {
+    name: "get_gaps",
+    description: "For one work order: every required field marked known, missing, uncertain or conflict (with the sources behind it), and the short list of questions to ask Noah.",
+    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+    annotations: { readOnlyHint: true },
+    run: (env, o, a, i) => ops.getGaps(env, o, i),
+  },
+  {
+    name: "set_links",
+    description: "Store permanent ids on a work order so systems match by id, never by name: paintscoutQuoteId, paintscoutQuoteNumber, paintscoutContactId, notionCustomerId, notionPageId (the Notion Job), plaudIds[], gmailThreadIds[], calendarEventIds[].",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, links: { type: "object" } }, required: ["id", "links"] },
+    run: (env, o, a, i) => ops.setJobLinks(env, o, a, i),
+  },
+  {
+    name: "find_job_by_link",
+    description: "Find work orders by a permanent id. kind: paintscoutQuoteId | paintscoutContactId | notionCustomerId | notionPageId | plaudIds | gmailThreadIds | calendarEventIds.",
+    inputSchema: { type: "object", properties: { kind: { type: "string" }, value: { type: "string" } }, required: ["kind", "value"] },
+    annotations: { readOnlyHint: true },
+    run: (env, o, a, i) => ops.findByLinkOp(env, o, i),
+  },
+  {
+    name: "mark_enriched",
+    description: "After gathering facts for a draft, mark it enriched so scheduled runs skip it until PaintScout changes again.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, sources: { type: "array", items: { type: "string" } }, note: { type: "string" } }, required: ["id"] },
+    run: (env, o, a, i) => ops.markEnriched(env, o, a, i),
+  },
 ];
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -456,7 +621,7 @@ async function mcpOne(env, origin, agent, m) {
         protocolVersion: PROTOCOLS.includes(p.protocolVersion) ? p.protocolVersion : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "integrity-jobs", title: "Integrity Painting Co, LLC Work Orders", version: "1.0.0" },
-        instructions: "Sub work orders for Integrity Painting Co, LLC. Read a job with get_job before update_job and pass its updatedAt as baseUpdatedAt. Subs see the job page, so never put customer price, phone or email in sub-visible fields. Jobs cannot be deleted here.",
+        instructions: "Sub work orders for Integrity Painting Co, LLC. Read a job with get_job before update_job and pass its updatedAt as baseUpdatedAt. Subs see the job page, so never put customer price, phone or email in sub-visible fields. Jobs cannot be deleted here. Drafts: import_paintscout_quote builds one from a PaintScout quote; add_facts records what Notion, Plaud, Gmail, Calendar or texts say (with source and ref, never invented); get_gaps lists what is still missing and the questions for Noah. Only Noah publishes a draft.",
       });
     case "ping":
       return ok({});

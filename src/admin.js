@@ -5,6 +5,9 @@
 import { ID_RE, saveJob, listJobIds, listVersions, normNotion, writeLog } from "./store.js";
 import { createKey, listKeys, revokeKey } from "./agent.js";
 import { ADMIN_HTML } from "./admin-ui.js";
+import { gapsFor, priceNumbers, priceLeaks } from "./drafts.js";
+import { setField } from "./gaps.js";
+import { createHookSecret, hookInfo, deleteHookSecret, listEvents, listPending } from "./hooks.js";
 
 export async function getJob(env, origin, id) {
   if (!ID_RE.test(id)) return null;
@@ -154,6 +157,9 @@ export async function handleAdmin(request, env, url) {
         status: j.status || (j.accepted ? "accepted" : "offer"), subName: j.subName || j.acceptedBy || "",
         updatedAt: j.updatedAt || "", updatedBy: j.updatedBy || "", notionPageId: j.notionPageId || "",
         changedSinceAccepted: !!j.changedSinceAccepted, changedFields: j.changedFields || [],
+        quoteNumber: j.links?.paintscoutQuoteNumber ?? null, customerStatus: j.customerStatus || "",
+        paintscoutChanged: j.paintscoutChanged || null,
+        openQuestions: j.status === "draft" ? (await gapsFor(env, jid, j)).questions.filter((q) => q.stage === "send").length : 0,
       });
     }
     jobs.sort((a, b) => ((a.updatedAt || "") < (b.updatedAt || "") ? 1 : -1));
@@ -178,6 +184,9 @@ export async function handleAdmin(request, env, url) {
     const b = await request.json().catch(() => ({}));
     job.address = String(b.address || "").trim();
     job.access = String(b.access || "").trim();
+    job.humanSet = { ...(job.humanSet || {}) };
+    if (job.address !== (prev.address || "")) job.humanSet.address = new Date().toISOString();
+    if (job.access !== (prev.access || "")) job.humanSet.access = new Date().toISOString();
     await saveJob(env, id, job, { by: "admin", prev });
     return json({ job });
   }
@@ -266,6 +275,82 @@ export async function handleAdmin(request, env, url) {
     } else job.photos = [...(job.photos || []), file];
     await saveJob(env, id, job, { by: "admin", prev, action: "restore-photo" });
     return json({ job });
+  }
+
+  // Draft check: known / missing / uncertain / conflict, and the questions
+  if (action === "gaps" && request.method === "GET") {
+    const job = await getJob(env, url.origin, id);
+    if (!job) return json({ error: "Job not found." }, 404);
+    return json(await gapsFor(env, id, job));
+  }
+
+  // Answer a question. Body: { answers: { <key>: value, ... }, questionId?, answer? }
+  // Keys are fact keys (Start, Your pay, sub, location, paint|walls|color ...). Noah's answer always wins.
+  if (action === "answer" && request.method === "POST") {
+    const prev = await getJob(env, url.origin, id);
+    if (!prev) return json({ error: "Job not found." }, 404);
+    const b = await request.json().catch(() => ({}));
+    const job = structuredClone(prev);
+    const now = new Date().toISOString();
+    job.humanSet = { ...(job.humanSet || {}) };
+    for (const [k, raw] of Object.entries(b.answers || {})) {
+      const v = String(raw ?? "").replace(/\s*[\u2014\u2013]\s*/g, ", ").trim();
+      if (k.startsWith("paint|")) {
+        const [, surf, part] = k.split("|");
+        job.paint = job.paint || [];
+        let p = job.paint.find((x) => String(x.surface).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() === surf);
+        if (!p && part === "surface") job.paint.push((p = { surface: v }));
+        if (p && part && part !== "surface") p[part] = v;
+        if (p) job.humanSet[`paint|${surf}|${part}`] = now;
+        continue;
+      }
+      if (k === "paint") {
+        // "surface: color, product, sheen, coats" lines
+        for (const line of v.split(/\n+/)) {
+          const m = line.match(/^([^:]+):\s*(.+)$/);
+          if (m) job.paint = [...(job.paint || []).filter((x) => x.surface.toLowerCase() !== m[1].trim().toLowerCase()), { surface: m[1].trim(), color: m[2].trim() }];
+        }
+        job.humanSet.paint = now;
+        continue;
+      }
+      setField(job, k, v);
+      job.humanSet[k] = now;
+    }
+    if (b.questionId) {
+      job.answered = { ...(job.answered || {}), [b.questionId]: { at: now, answer: String(b.answer || "") } };
+      if (b.questionId.startsWith("scope:") && /^y/i.test(String(b.answer || ""))) {
+        const item = (job.scopeToConfirm || []).find((u) => "scope:" + u.item.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 60) === b.questionId);
+        if (item) job.included = [...(job.included || []), item.item];
+      }
+    }
+    const leaks = priceLeaks(job, await priceNumbers(env, id));
+    if (leaks.length) return json({ error: "That would show a customer price to the sub: " + leaks.join("; ") }, 400);
+    await saveJob(env, id, job, { by: "admin", prev, action: "answer" });
+    return json({ job, gaps: await gapsFor(env, id, job) });
+  }
+
+  // PaintScout webhook secret URL
+  if (action === "hook" && request.method === "GET") return json({ hook: await hookInfo(env), pending: await listPending(env), events: await listEvents(env, 15) });
+  if (action === "hookCreate" && request.method === "POST") {
+    const secret = await createHookSecret(env);
+    return json({ url: `${url.origin}/hooks/paintscout/${secret}` });
+  }
+  if (action === "hookDelete" && request.method === "POST") {
+    await deleteHookSecret(env);
+    return json({ ok: true });
+  }
+
+  // Private feed link (for Claude). Rotating it retires the old one, including the one in the public repo.
+  if (action === "feed" && request.method === "GET") {
+    const f = await env.JOBS.get("feedtoken", "json");
+    return json({ rotated: !!f, created: f?.created || "" });
+  }
+  if (action === "feedRotate" && request.method === "POST") {
+    const chars = "abcdefghijkmnopqrstuvwxyz23456789";
+    const token = [...crypto.getRandomValues(new Uint8Array(28))].map((b) => chars[b % chars.length]).join("");
+    const { sha256 } = await import("./agent.js");
+    await env.JOBS.put("feedtoken", JSON.stringify({ hash: await sha256(token), created: new Date().toISOString() }));
+    return json({ url: `${url.origin}/feed/${token}` });
   }
 
   // Version history for a job, newest first
