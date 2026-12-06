@@ -14,11 +14,62 @@ export async function getJob(env, origin, id) {
   return res.ok ? await res.json() : null;
 }
 
+export async function getBlob(env, bid) {
+  if (!env.JOBS || !/^b-[a-z0-9]{6,40}$/.test(bid)) return null;
+  const { value, metadata } = await env.JOBS.getWithMetadata(`blob:${bid}`, "arrayBuffer");
+  if (!value) return null;
+  return new Response(value, { headers: { "content-type": metadata?.type || "image/jpeg", "Cache-Control": "private, max-age=86400" } });
+}
+
 export async function getPhoto(env, id, file) {
   if (!env.JOBS) return null;
+  if (file.startsWith("b-")) return getBlob(env, file);
   const { value, metadata } = await env.JOBS.getWithMetadata(`photo:${id}:${file}`, "arrayBuffer");
   if (!value) return null;
   return new Response(value, { headers: { "content-type": metadata?.type || "image/jpeg" } });
+}
+
+// Turn what the wizard sends into the job page format. Empty fields are left out.
+function fromIntake(j, photos) {
+  const clean = (v) => String(v ?? "").replace(/\s*[\u2014\u2013]\s*/g, ", ").trim();
+  const cap = (v) => { v = clean(v); return v ? v[0].toUpperCase() + v.slice(1) : ""; };
+  const pair = (k, v) => (clean(v) ? [k, clean(v)] : null);
+  const pay = clean(j.pay);
+  const schedule = [
+    pair("Start", j.start), pair("End", j.end), pair("Days", j.days), pair("Arrive", j.arrive), pair("Out by", j.out),
+    pair("Walkthrough (tentative)", j.walkthrough), pair("Est. hours", j.hours),
+    pair("Your pay", pay && /^\d/.test(pay) ? "$" + pay : pay), pair("Paid", j.paid),
+  ].filter(Boolean);
+  const inc = (j.inc || []).map(cap).filter(Boolean);
+  const type = cap(j.type) || "Job";
+  const different = (j.different || [])
+    .map((d) => ({ text: clean(d.text), photos: (d.photos || []).filter(Boolean) }))
+    .filter((d) => d.text || d.photos.length);
+  const paint = (j.paints || [])
+    .filter((p) => clean(p.surface))
+    .map((p) => {
+      const coats = clean(p.coats);
+      const detail = [clean(p.product), cap(p.sheen), coats ? `${coats} coat${coats === "1" ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+      return { surface: cap(p.surface), color: clean(p.color), detail: detail + (clean(p.notes) ? `. ${clean(p.notes)}` : "") };
+    });
+  return {
+    accepted: !!j.accepted && j.accepted !== "no",
+    title: `${type} Repaint · ${cap(j.name)}`,
+    schedule,
+    beforeArrive: [pair("Location", j.city), pair("Paint pickup", j.pickup)].filter(Boolean),
+    address: clean(j.address),
+    access: clean(j.access),
+    summary: inc.length ? `${type} repaint: ${inc.join(", ").toLowerCase()}` : "",
+    different,
+    markupKey: different.some((d) => d.photos.length),
+    included: inc,
+    notIncluded: (j.exc || []).map(cap).filter(Boolean),
+    paint,
+    photos: (photos || []).map((p) => p.id).filter(Boolean),
+    checklist: [],
+    callNoah: ["Rotten or soft wood", "Customer asks for extra work", "Running behind"],
+    notes: clean(j.notes),
+  };
 }
 
 function okKey(request, env) {
@@ -45,6 +96,39 @@ export async function handleAdmin(request, env, url) {
 
   const id = url.searchParams.get("job") || "";
   const action = path.slice("/admin/api/".length);
+
+  // Wizard photo upload -> { id }
+  if (action === "upload" && request.method === "POST") {
+    const buf = await request.arrayBuffer();
+    if (!buf.byteLength || buf.byteLength > 8 * 1024 * 1024) return json({ error: "Photo too big." }, 400);
+    const bid = "b-" + Date.now().toString(36) + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+    await env.JOBS.put(`blob:${bid}`, buf, { metadata: { type: request.headers.get("content-type") || "image/jpeg" } });
+    return json({ id: bid });
+  }
+
+  // Wizard "Send" -> builds the job page and returns the sub link
+  if (action === "intake" && request.method === "POST") {
+    let doc;
+    try {
+      doc = await request.json();
+    } catch {
+      return json({ error: "Bad data." }, 400);
+    }
+    const job = fromIntake(doc.job || {}, doc.photos || []);
+    const slug = `${doc.job?.name || "job"}-${(doc.job?.type || "").slice(0, 3)}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "job";
+    const jid = `${slug}-${[...crypto.getRandomValues(new Uint8Array(6))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("")}`;
+    await env.JOBS.put(`job:${jid}`, JSON.stringify(job));
+    await env.JOBS.put(`intake:${jid}`, JSON.stringify(doc));
+    await env.JOBS.put("latest", jid);
+    return json({ id: jid, link: `${url.origin}/job/${jid}` });
+  }
+
+  // Latest job sent from the wizard (for Claude to review)
+  if (action === "latest" && request.method === "GET") {
+    const jid = await env.JOBS.get("latest");
+    if (!jid) return json({ error: "No jobs sent yet." }, 404);
+    return json({ id: jid, link: `${url.origin}/job/${jid}`, job: await env.JOBS.get(`job:${jid}`, "json"), intake: await env.JOBS.get(`intake:${jid}`, "json") });
+  }
 
   // Load a job
   if (action === "job" && request.method === "GET") {

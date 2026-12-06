@@ -1,7 +1,8 @@
 // Integrity Painting Co, LLC: job pages for subcontractors.
 // One Worker serves each job page and answers questions about that job only.
 
-import { getJob, getPhoto, handleAdmin } from "./admin.js";
+import { getJob, getPhoto, getBlob, handleAdmin } from "./admin.js";
+import { INTAKE_HTML } from "./intake.js";
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{2,60}$/;
 const FILE_RE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -16,6 +17,17 @@ export default {
       if (url.pathname.startsWith("/admin")) {
         const r = await handleAdmin(request, env, url);
         if (r) return r;
+      }
+
+      // /new  -> job entry wizard (sending needs the admin key)
+      if ((url.pathname === "/new" || url.pathname === "/new/") && request.method === "GET") {
+        return new Response(INTAKE_HTML, { headers: { "content-type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex", "Cache-Control": "no-store" } });
+      }
+
+      // /blob/<id>  -> a photo uploaded from the wizard
+      if (parts[0] === "blob" && parts.length === 2) {
+        const b = await getBlob(env, parts[1]);
+        if (b) return b;
       }
 
       // /job/<id>  -> the page
