@@ -3,6 +3,7 @@
 
 import { translatable } from "./page.js";
 
+const PROMPT_VERSION = "v2";
 const digits = (s) => (String(s).match(/\d+/g) || []).sort().join(",");
 
 async function sha(s) {
@@ -15,7 +16,7 @@ export async function toSpanish(env, id, view) {
   const items = translatable(view);
   if (!items.length) return true;
   const src = items.map(([g]) => String(g()));
-  const key = `trans:${id}:${await sha(JSON.stringify(src))}`;
+  const key = `trans:${id}:${await sha(PROMPT_VERSION + JSON.stringify(src))}`;
   let out = env.JOBS ? await env.JOBS.get(key, "json") : null;
   if (!out) {
     out = await callGemini(env, src);
@@ -38,7 +39,11 @@ Rules:
 - Translate meaning faithfully. Do not add, remove, explain or summarize anything.
 - Keep every number, time, date number, dollar amount, measurement, paint color name, color code, product name, brand name, person's name and street name exactly as written.
 - Short day and month names become Spanish (Wed, Dec 16 -> mié, 16 dic).
-- Use simple everyday words painters use. Use "mano" for a coat of paint.
+- Use simple everyday words that Spanish-speaking painters in the US use. Talk to the painter as "tú", never "usted" or "ustedes".
+- Trade terms: use these, keeping the English word in parentheses the first time it appears in each string:
+  siding = revestimiento (siding); trim = molduras (trim); fascia = fascia; soffit = sofito (soffit); caulk = calafateo (caulk);
+  gutters = canaletas; shutters = contraventanas (shutters); railings = barandales; drywall = tablaroca (drywall);
+  baseboards = zócalos (baseboards); primer = primer; coat of paint = mano; walkthrough = revisión final.
 - No dashes as punctuation.`;
   const models = [...new Set([env.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"].filter(Boolean))];
   for (const model of models) for (const thinkingOff of [true, false]) {
