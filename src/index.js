@@ -1,6 +1,8 @@
 // Integrity Painting Co, LLC: job pages for subcontractors.
 // One Worker serves each job page and answers questions about that job only.
 
+import { getJob, getPhoto, handleAdmin } from "./admin.js";
+
 const ID_RE = /^[a-z0-9][a-z0-9-]{2,60}$/;
 const FILE_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
@@ -10,6 +12,12 @@ export default {
     const parts = url.pathname.split("/").filter(Boolean);
 
     try {
+      // /admin  -> Noah's photo and job page
+      if (url.pathname.startsWith("/admin")) {
+        const r = await handleAdmin(request, env, url);
+        if (r) return r;
+      }
+
       // /job/<id>  -> the page
       if (parts[0] === "job" && parts.length === 2 && request.method === "GET") {
         const job = await loadJob(env, url, parts[1]);
@@ -24,7 +32,7 @@ export default {
 
       // /photos/<id>/<file>  -> a job photo
       if (parts[0] === "photos" && parts.length === 3 && ID_RE.test(parts[1]) && FILE_RE.test(parts[2])) {
-        const res = await env.ASSETS.fetch(new Request(`${url.origin}/photos/${parts[1]}/${parts[2]}`));
+        const res = (await getPhoto(env, parts[1], parts[2])) || (await env.ASSETS.fetch(new Request(`${url.origin}/photos/${parts[1]}/${parts[2]}`)));
         if (!res.ok) return notFound();
         const out = new Response(res.body, res);
         out.headers.set("Cache-Control", "private, max-age=86400");
@@ -44,9 +52,8 @@ export default {
 
 async function loadJob(env, url, id) {
   if (!ID_RE.test(id)) return null;
-  const res = await env.ASSETS.fetch(new Request(`${url.origin}/jobs/${id}.json`));
-  if (!res.ok) return null;
-  const job = await res.json();
+  const job = await getJob(env, url.origin, id);
+  if (!job) return null;
   // Offer version: address and access never leave the server, even if typed into the file by mistake.
   if (!job.accepted) {
     job.address = "";
