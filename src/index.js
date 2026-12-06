@@ -304,8 +304,9 @@ function renderPage(id, job, env) {
 <style>
 :root{--n:#2A3B66;--gold:#C9A24E;--mut:#5E6472;--red:#B3261E;--green:#2E7D32;color-scheme:light}
 *{box-sizing:border-box;border-radius:0}
-body{margin:0;background:#E9E5DC;font-family:'Barlow',system-ui,sans-serif;color:#1A2547}
-.page{max-width:480px;margin:0 auto;background:#F4F1EA;padding:24px 0 40px;display:flex;flex-direction:column;gap:14px;min-height:100vh}
+body{margin:0;background:#F4F1EA;font-family:'Barlow',system-ui,sans-serif;color:#1A2547}
+.page{max-width:720px;margin:0 auto;background:#F4F1EA;padding:24px 0 230px;display:flex;flex-direction:column;gap:14px;min-height:100vh}
+@media(min-width:760px){.page{padding-left:20px;padding-right:20px}.photos{display:grid;grid-template-columns:1fr 1fr;gap:18px}}
 header{padding:0 18px 4px;display:flex;flex-direction:column;gap:4px}
 .brand{font-family:'Cinzel',Georgia,serif;font-size:14px;font-weight:600;letter-spacing:2px;text-transform:uppercase;color:#8A6A22}
 h1{margin:0;font-family:'Cinzel',Georgia,serif;font-size:34px;font-weight:600;line-height:1.1;color:var(--n)}
@@ -340,8 +341,15 @@ img{width:100%;height:auto;display:block}
 figure img{height:300px;object-fit:contain;background:#E8E4DA}figcaption{font-size:15px;color:var(--mut)}
 .checks{display:flex;flex-direction:column;gap:10px;font-size:18px;line-height:1.35}.checks div{display:flex;gap:12px;align-items:center}
 .cb{width:22px;height:22px;border:2px solid var(--n);flex-shrink:0}
-.ask .body{gap:12px}
-textarea{width:100%;min-height:96px;font:inherit;font-size:18px;padding:12px;border:2px solid var(--n);background:#fff;color:#1A2547;resize:vertical}
+.ask{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;padding:0 10px 10px;pointer-events:none}
+.askcard{pointer-events:auto;width:100%;max-width:700px;background:#fff;box-shadow:0 -6px 30px rgba(26,37,71,.28),0 2px 8px rgba(26,37,71,.18);border-top:4px solid var(--gold);display:flex;flex-direction:column}
+.askhead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--n);color:#fff}
+.askhead h2{font-size:15px}.askhead small{font-size:13px;color:#D9C38E}
+.askrow{display:flex;gap:8px;padding:10px 12px;align-items:stretch}
+.askrow textarea{min-height:52px;height:52px;flex:1}
+.askrow button{padding:0 18px}
+.chat:not(:empty){max-height:40vh;overflow-y:auto;padding:10px 12px 0}
+textarea{width:100%;font:inherit;font-size:17px;padding:12px;border:2px solid var(--n);background:#fff;color:#1A2547;resize:none}
 button{font:inherit;font-size:18px;font-weight:600;padding:12px;border:0;background:var(--n);color:#fff;cursor:pointer}
 button:disabled{opacity:.5}
 .chat{display:flex;flex-direction:column;gap:10px}
@@ -353,20 +361,19 @@ button:disabled{opacity:.5}
 <header><span class="brand">Integrity Painting Co, LLC</span><h1>Work Order</h1><span class="sub">${esc(job.title)}</span></header>
 <div class="strip">${strip}</div>
 ${sections.join("\n")}
-<section class="ask"><div class="bar"><span class="num">?</span><h2>Ask About This Job</h2></div><div class="body">
-<div class="hint">English or Spanish. Inglés o español.</div>
-<textarea id="q" maxlength="500" placeholder="Type your question"></textarea>
-<button id="send">Send</button>
-<div class="chat" id="chat"></div>
-</div></section>
 </div>
+<div class="ask"><div class="askcard">
+<div class="askhead"><h2>Ask About This Job</h2><small>English o español</small></div>
+<div class="chat" id="chat"></div>
+<div class="askrow"><textarea id="q" maxlength="500" placeholder="Type your question"></textarea><button id="send">Send</button></div>
+</div></div>
 <script>
 (()=>{const q=document.getElementById('q'),btn=document.getElementById('send'),chat=document.getElementById('chat');const hist=[];
-function add(t,c){const d=document.createElement('div');d.className='msg '+c;d.textContent=t;chat.append(d);d.scrollIntoView({block:'nearest'});return d}
+function add(t,c){const d=document.createElement('div');d.className='msg '+c;d.textContent=t;chat.append(d);chat.scrollTop=chat.scrollHeight;return d}
 async function send(){const t=q.value.trim();if(!t||btn.disabled)return;btn.disabled=true;add(t,'q');q.value='';const w=add('...','a');
 try{const r=await fetch(location.pathname.replace(/\\/$/,'')+'/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:t,history:hist.slice(-6)})});const j=await r.json();w.textContent=j.answer||'Call or text Noah: ${env.NOAH_PHONE}';if(r.ok){hist.push({role:'user',text:t},{role:'model',text:j.answer})}}
 catch(e){w.textContent='No connection. Call or text Noah: ${env.NOAH_PHONE}'}btn.disabled=false}
-btn.onclick=send;})();
+btn.onclick=send;q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&window.innerWidth>760){e.preventDefault();send()}});})();
 </script>
 </body></html>`;
 }
