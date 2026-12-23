@@ -421,16 +421,17 @@ var SUBSTATE={signed:'Signed',review:'Waiting on sub',soon:'No work order sent'}
 function subsView(){
   app.innerHTML='<div class="narrow"><div class="head"><h1>Subs</h1></div><div class="mut" style="margin:-12px 0 18px">Each sub gets one permanent link showing only their own upcoming jobs. No pay and no prices.</div><div id="crmNote"></div><div class="col" id="subs"><div class="empty">Loading...</div></div>'+
   '<details class="panel" style="margin-top:18px"><summary>Add a sub</summary><div class="field"><label>Name</label><input id="sn" placeholder="Same as in your CRM"></div><div class="field"><label>Other spellings or full name, separated by commas (optional)</label><input id="sa"></div><button class="btn sm" id="sc">Create link</button></details></div>';
-  var day=function(d){return d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}):''};
-  var load=function(){api('subs').then(function(r){if(!$('#subs'))return;
+  var gone={};var day=function(d){return d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}):''};
+  var fresh=[];var load=function(){api('subs').then(function(r){if(!$('#subs'))return;
+    fresh.forEach(function(n){if(!r.subs.some(function(s){return s.token===n.token}))r.subs.push(n)});r.subs=r.subs.filter(function(s){return !gone[s.token]});
     $('#crmNote').innerHTML=!r.crm.on?'<div class="draftnote">Your CRM is not connected yet, so these pages only show work orders sent from this site.</div>':r.crm.error?'<div class="alerts"><div class="warn">'+esc(r.crm.error)+(r.crm.at?' Showing what was there '+esc(when(r.crm.at))+'.':'')+'</div></div>':'';
     $('#subs').innerHTML=r.subs.length?r.subs.map(function(s){return '<div class="panel"><h3 style="font-size:17px">'+esc(s.name)+'<span style="display:flex;gap:8px"><a class="btn ghost sm" href="'+esc(s.link)+'" target="_blank" rel="noopener">View</a><button class="btn sm" data-cp="'+esc(s.link)+'">Copy link</button></span></h3>'+
       (s.jobs.length?s.jobs.map(function(j){return '<div class="hrow"><div><b style="font-weight:500">'+esc(j.name||'Job')+'</b>'+(j.type?' <span class="mut">'+esc(j.type)+'</span>':'')+'<div class="mut">'+esc(dates(day(j.start),day(j.end))||'No dates yet')+'</div></div><span class="mut">'+SUBSTATE[j.state]+'</span></div>'}).join(''):'<div class="faint">No upcoming jobs.</div>')+
       '<div style="margin-top:10px;font-size:13.5px"><button class="link red" data-del="'+esc(s.token)+'">Turn off link</button></div></div>'}).join(''):'<div class="empty">No subs yet. Add one below.</div>'}).catch(function(e){if($('#subs'))$('#subs').innerHTML='<div class="empty err">'+esc(e.message)+'</div>'})};
   load();
   $('#subs').onclick=function(e){var c=e.target.closest('[data-cp]'),d=e.target.closest('[data-del]');if(c)copy(c.dataset.cp,'Sub link copied');
-    if(d){if(!d.dataset.sure){d.dataset.sure=1;d.textContent='Click again. The link stops working.';return}post('subDelete',{token:d.dataset.del}).then(function(){toast('Link turned off');load()}).catch(function(x){toast(x.message)})}};
-  $('#sc').onclick=function(){post('subCreate',{},{name:$('#sn').value,also:$('#sa').value}).then(function(){$('#sn').value='';$('#sa').value='';toast('Link created');load()}).catch(function(e){toast(e.message)})}}
+    if(d){if(!d.dataset.sure){d.dataset.sure=1;d.textContent='Click again. The link stops working.';return}post('subDelete',{token:d.dataset.del}).then(function(){gone[d.dataset.del]=1;toast('Link turned off');load()}).catch(function(x){toast(x.message)})}};
+  $('#sc').onclick=function(){post('subCreate',{},{name:$('#sn').value,also:$('#sa').value}).then(function(n){n.jobs=[];fresh.push(n);$('#sn').value='';$('#sa').value='';toast('Link created');load()}).catch(function(e){toast(e.message)})}}
 
 /* ---------- settings ---------- */
 function settings(){
