@@ -7,6 +7,7 @@ import { createKey, listKeys, revokeKey } from "./agent.js";
 import { ADMIN_HTML } from "./admin-ui.js";
 import { gapsFor, priceNumbers, priceLeaks } from "./drafts.js";
 import { setField } from "./gaps.js";
+import { subsOverview, createSub, deleteSub } from "./subs.js";
 import { createHookSecret, hookInfo, deleteHookSecret, listEvents, listPending } from "./hooks.js";
 
 export async function getJob(env, origin, id) {
@@ -409,6 +410,20 @@ export async function handleAdmin(request, env, url) {
     await saveJob(env, id, job, { by: "admin", prev, action: "status" });
     return json({ job });
   }
+
+  // Sub pages (/s/<token>)
+  if (action === "subs" && request.method === "GET") return json(await subsOverview(env, url.origin));
+  if (action === "subCreate" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    try {
+      const s = await createSub(env, b.name, b.also);
+      return json({ ...s, link: `${url.origin}/s/${s.token}` });
+    } catch (e) {
+      return json({ error: e.message }, 400);
+    }
+  }
+  if (action === "subDelete" && request.method === "POST")
+    return (await deleteSub(env, url.searchParams.get("token") || "")) ? json({ ok: true }) : json({ error: "Bad link." }, 400);
 
   // Agent keys
   if (action === "keys" && request.method === "GET") return json({ keys: await listKeys(env) });

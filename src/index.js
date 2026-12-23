@@ -9,6 +9,7 @@ import { buildView, renderPage, LABELS } from "./page.js";
 import { toSpanish } from "./translate.js";
 import { handlePaintScoutHook } from "./hooks.js";
 import { sha256 } from "./agent.js";
+import { handleSubPage } from "./subs.js";
 
 // Old feed token. It is in the public repo, so it stops working as soon as Noah creates a new feed link in Settings.
 const LEGACY_FEED_TOKEN = "nunh96rdl0a4i2t4cpx7ymef";
@@ -57,6 +58,12 @@ export default {
 
       if (parts[0] === "feed" && parts.length === 2 && request.method === "GET" && (await feedTokenOk(env, parts[1]))) {
         return await feed(env, url);
+      }
+
+      // /s/<token>  -> one sub's list of upcoming jobs
+      if (parts[0] === "s" && parts.length === 2 && request.method === "GET") {
+        const page = await handleSubPage(env, url, parts[1]);
+        return page ? html(page) : notFound();
       }
 
       // /job/<id>  -> the page

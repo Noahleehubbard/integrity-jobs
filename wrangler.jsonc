@@ -23,6 +23,7 @@
   "kv_namespaces": [{ "binding": "JOBS", "id": "bf976f01dcc745848e8b34c89471d87b" }],
   "vars": {
     "GEMINI_MODEL": "gemini-3.5-flash-lite",
-    "NOAH_PHONE": "(864) 873-7449"
+    "NOAH_PHONE": "(864) 873-7449",
+    "NOTION_JOBS_SOURCE": "427990c0-07e3-810a-984b-000b298517ee"
   }
 }

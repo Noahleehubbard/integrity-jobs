@@ -21,3 +21,9 @@ Delete its JSON file (and photo folder). The link stops working after the redepl
 - REST: `/api/v1` with `Authorization: Bearer <key>`. `GET /api/v1` lists endpoints and fields.
 - MCP (Claude connector): `/mcp/<key>`, or `/mcp` with the Bearer header.
 - Every write sets updatedAt, updatedBy, fieldUpdatedAt and status, saves the previous version (last 50, History on /jobs), and logs the change.
+
+## Sub pages (/s/<token>)
+- One permanent link per sub, made on /jobs under Subs. Shows only that sub's upcoming jobs. Never pay, prices, phone, or an unsigned address.
+- Jobs come from work orders here and from the CRM Jobs database in Notion (Stage Booked or In progress, matched on the Sub field, read every 5 minutes).
+- The CRM part needs a Cloudflare secret named NOTION_TOKEN: a read-only Notion integration that is connected to the Jobs database.
+- Code: src/subs.js. To remove the feature, delete that file and its few lines in index.js, admin.js and admin-ui.js.
